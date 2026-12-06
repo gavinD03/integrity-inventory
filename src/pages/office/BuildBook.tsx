@@ -183,7 +183,7 @@ export default function BuildBook() {
                               </select>
                             ) : <span className="small muted">{p.action === 'remove' ? `${itemLabel(p.item_id)} goes back` : '—'}</span>}
                           </td>
-                          <td><input aria-label={`Line ${idx + 1} spec`} value={p.spec ?? ''} onChange={(e) => setPart(idx, { spec: e.target.value })} placeholder="2.7 gpm" /></td>
+                          <td><input aria-label={`Line ${idx + 1} spec`} value={p.spec ?? ''} onChange={(e) => setPart(idx, { spec: e.target.value })} placeholder="optional" /></td>
                           <td><input aria-label={`Line ${idx + 1} quantity`} type="number" min={0} step="any" value={p.qty} onChange={(e) => setPart(idx, { qty: Number(e.target.value) })} style={{ textAlign: 'right' }} /></td>
                           <td className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
                             <button className="btn sm" aria-label="Move up" disabled={idx === 0} onClick={() => movePart(idx, -1)}>↑</button>
