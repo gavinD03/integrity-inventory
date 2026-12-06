@@ -194,3 +194,4 @@ html, body { overflow-x: hidden; }
 .chip-scroll .chip { flex: none; }
 .browse-list { max-height: 42vh; overflow-y: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line-2); border-radius: 12px; padding: 0 10px; }
 .picked-head { font-weight: 700; font-size: 14px; padding: 12px 0 4px; border-top: 1px solid var(--line-2); margin-top: 6px; }
+.grid3 { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }

@@ -55,7 +55,7 @@ export function DataProvider({ me, children }: { me: Profile; children: ReactNod
         supabase.from('app_settings').select('*').eq('id', 1).single(),
         supabase.from('kits').select('id, name, kit_items(item_id, qty)').order('name'),
         supabase.rpc('stock_by_location'),
-        me.role === 'tech' ? Promise.resolve({ data: [], error: null }) : supabase.from('suppliers').select('*').order('name'),
+        me.role === 'manager' || me.role === 'owner' ? supabase.from('suppliers').select('*').order('name') : Promise.resolve({ data: [], error: null }),
         supabase.from('sku_codes').select('*').order('code'),
         supabase.from('item_barcodes').select('id, item_id, code, pieces_per_scan, label'),
       ]);
@@ -87,7 +87,7 @@ export function DataProvider({ me, children }: { me: Profile; children: ReactNod
     const locMap = new Map(locations.map((l) => [l.id, l]));
     return {
       me,
-      isManager: me.role !== 'tech',
+      isManager: me.role === 'manager' || me.role === 'owner',
       locations, items, breaks, settings, kits, stock, suppliers, skuCodes, barcodes, loading, refresh,
       resolveScan: async (raw) => {
         const code = raw.trim();
@@ -152,6 +152,6 @@ function normItem(i: Item): Item {
 
 function normSettings(s: Settings): Settings {
   const out = { ...s } as Record<string, unknown>;
-  for (const k of Object.keys(out)) if (k !== 'updated_at' && out[k] != null && !isNaN(Number(out[k]))) out[k] = Number(out[k]);
+  for (const k of Object.keys(out)) if (k !== 'updated_at' && out[k] != null && typeof out[k] !== 'boolean' && !isNaN(Number(out[k]))) out[k] = Number(out[k]);
   return out as unknown as Settings;
 }

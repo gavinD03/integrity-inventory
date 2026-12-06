@@ -8,7 +8,7 @@ export const num = (v: number, digits = 0) =>
   v.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 const PREFIX: Record<TicketType, string> = {
-  load: 'LD', job: 'JB', transfer: 'TR', adjust: 'AD', receive: 'RC', reverse: 'RV', return: 'RT',
+  load: 'LD', job: 'JB', transfer: 'TR', adjust: 'AD', receive: 'RC', reverse: 'RV', return: 'RT', build: 'BD',
 };
 
 export const TYPE_LABEL: Record<TicketType, string> = {
@@ -19,6 +19,7 @@ export const TYPE_LABEL: Record<TicketType, string> = {
   receive: 'Received',
   reverse: 'Reversal',
   return: 'Truck → warehouse',
+  build: 'Shop build',
 };
 
 export const ticketCode = (t: Pick<Ticket, 'type' | 'number'>) => `${PREFIX[t.type]}-${String(t.number).padStart(4, '0')}`;
@@ -49,3 +50,7 @@ export function parseCsvLine(line: string): string[] {
   out.push(cur);
   return out.map((s) => s.trim());
 }
+
+export const ROLE_LABEL: Record<string, string> = {
+  tech: 'Tech', manager: 'Inventory manager', owner: 'Owner', sales: 'Sales', dispatch: 'Dispatch', shop: 'Shop',
+};

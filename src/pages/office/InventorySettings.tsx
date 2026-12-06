@@ -94,6 +94,14 @@ export default function InventorySettings() {
             <Field label="Tier 4" id="s-l4"><NumInput id="s-l4" value={s.sl_t4} onChange={num('sl_t4')} /></Field>
             <Field label="Critical items" id="s-lc"><NumInput id="s-lc" value={s.sl_critical} onChange={num('sl_critical')} /></Field>
           </div>
+          <h2 style={{ fontSize: 15 }}>Shop builds</h2>
+          <label className="check">
+            <input type="checkbox" checked={!!settings.already_built_deducts} onChange={(e) => run(async () => {
+              must(await supabase.from('app_settings').update({ already_built_deducts: e.target.checked, updated_at: new Date().toISOString() }).eq('id', 1).select('id'));
+            }, e.target.checked ? '“Already built” now takes parts out of stock.' : '“Already built” now only marks the job done.')} />
+            “Already built” takes the parts out of stock
+          </label>
+          <div className="small muted">Leave off if pre-built systems had their parts taken out when they were built (otherwise they’d be counted twice). Saves immediately.</div>
           <div className="small muted">Holding rate = capital + shrink (+ Tier 4 add-on) = {Number(s.capital_rate) + Number(s.shrink_rate)}%/yr. Utilities and insurance are excluded as fixed costs.</div>
           <div>
             <button className="btn primary" onClick={() => run(async () => {

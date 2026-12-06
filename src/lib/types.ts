@@ -1,5 +1,5 @@
-export type Role = 'tech' | 'manager' | 'owner';
-export type TicketType = 'load' | 'job' | 'transfer' | 'adjust' | 'receive' | 'reverse' | 'return';
+export type Role = 'tech' | 'manager' | 'owner' | 'sales' | 'dispatch' | 'shop';
+export type TicketType = 'load' | 'job' | 'transfer' | 'adjust' | 'receive' | 'reverse' | 'return' | 'build';
 export type TicketStatus = 'applied' | 'pending' | 'confirmed' | 'cancelled';
 
 export interface Location {
@@ -34,6 +34,8 @@ export interface Settings {
   cash_cap: number;
   truck_cost_limit: number;
   quote_gap_flag_pct: number;
+  /** Shop "Already built" also takes the parts out of stock. Default off. */
+  already_built_deducts?: boolean;
 }
 
 export interface Item {
@@ -206,3 +208,86 @@ export interface ItemBarcode {
   pieces_per_scan: number;
   label: string | null;
 }
+
+// ---------- Build book, orders, jobs, builds ----------
+export type Section = 'finish' | 'tank' | 'head' | 'brine';
+export const SECTIONS: { key: Section; label: string; letter: string }[] = [
+  { key: 'head', label: 'Head', letter: 'H' },
+  { key: 'tank', label: 'Tank', letter: 'T' },
+  { key: 'finish', label: 'Finish', letter: 'F' },
+  { key: 'brine', label: 'Brine', letter: 'B' },
+];
+export type PartAction = 'verify' | 'swap' | 'add' | 'remove';
+
+export interface ComponentPart {
+  id?: string;
+  component_id?: string;
+  line_no: number;
+  action: PartAction;
+  item_id: string | null;
+  returns_item_id: string | null;
+  spec: string | null;
+  qty: number;
+}
+
+export interface BuildComponent {
+  id: string;
+  code: string;
+  section: Section;
+  name: string;
+  revision: string;
+  revised_on: string;
+  notes: string | null;
+  is_none: boolean;
+  active: boolean;
+  component_parts?: ComponentPart[];
+}
+
+export interface Conflict { component_a: string; component_b: string; note: string | null }
+
+export type OrderStatus = 'pending' | 'ready' | 'printed' | 'built' | 'installed' | 'cancelled';
+export type JobType = 'treatment' | 'water_heater' | 'well_pump' | 'bladder_tank';
+
+export interface Order {
+  id: string;
+  number: number;
+  customer_name: string;
+  address: string;
+  requested_install_date: string;
+  tech_id: string | null;
+  status: OrderStatus;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface Job {
+  id?: string;
+  number?: number;
+  order_id?: string;
+  seq: number;
+  job_type: JobType;
+  pipe1_type: string | null; pipe1_size_in: string | null; pipe1_length_ft: number | null;
+  pipe2_type: string | null; pipe2_size_in: string | null; pipe2_length_ft: number | null;
+  digging: boolean; pad: boolean; pad_size_in: string | null;
+  wall_drill: boolean; wall_type: string | null; wall_hole_size_in: number | null;
+  water_source: 'city' | 'well' | null; goals: string[] | null; house_size: string | null;
+  wh_fuel: 'gas' | 'electric' | null; wh_gallons: number | null; wh_drain_pan: boolean | null; wh_expansion_tank: boolean | null;
+  pump_type: string | null; bladder_tank_size: string | null;
+  notes: string | null;
+  job_components?: { component_id: string; section: Section }[];
+  job_items?: { id?: string; item_id: string; qty: number }[];
+  builds?: Build[];
+}
+
+export interface Build {
+  id: string;
+  job_id: string;
+  mode: 'build_now' | 'already_built';
+  built_by: string | null;
+  built_at: string;
+  note: string | null;
+  reversed_at: string | null;
+}
+
+export interface Person { id: string; full_name: string; role: Role; truck_id: string | null }

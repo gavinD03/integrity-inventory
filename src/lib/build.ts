@@ -1,0 +1,219 @@
+// Build book, orders and job labels.
+import { useCallback, useEffect, useState } from 'react';
+import { must, supabase } from './supabase';
+import { code128Bits } from './labels';
+import type { BuildComponent, Conflict, Job, JobType, Order, OrderStatus, Person, Section } from './types';
+
+export const orderCode = (n: number) => `O-${String(n).padStart(4, '0')}`;
+export const jobCode = (n: number) => `JOB-${String(n).padStart(6, '0')}`;
+export const parseJobCode = (raw: string): number | null => {
+  const m = raw.trim().toUpperCase().match(/^JOB-?0*(\d+)$/);
+  return m ? Number(m[1]) : null;
+};
+
+export const JOB_TYPES: { key: JobType; label: string }[] = [
+  { key: 'treatment', label: 'Water treatment' },
+  { key: 'water_heater', label: 'Water heater' },
+  { key: 'well_pump', label: 'Well pump' },
+  { key: 'bladder_tank', label: 'Bladder tank' },
+];
+export const jobTypeLabel = (t: JobType) => JOB_TYPES.find((x) => x.key === t)?.label ?? t;
+
+export const STATUS_LABEL: Record<OrderStatus, string> = {
+  pending: 'Pending', ready: 'Ready to print', printed: 'Labels printed', built: 'Built', installed: 'Installed', cancelled: 'Cancelled',
+};
+
+export const GOALS = ['hardness', 'chlorine', 'iron', 'sulfur', 'bacterial'];
+
+export const ACTION_LABEL = { verify: 'Verify', add: 'Add', swap: 'Swap', remove: 'Remove' } as const;
+
+export function blankJob(seq: number, job_type: JobType = 'treatment'): Job {
+  return {
+    seq, job_type,
+    pipe1_type: null, pipe1_size_in: null, pipe1_length_ft: null,
+    pipe2_type: null, pipe2_size_in: null, pipe2_length_ft: null,
+    digging: false, pad: false, pad_size_in: null,
+    wall_drill: false, wall_type: null, wall_hole_size_in: null,
+    water_source: null, goals: [], house_size: null,
+    wh_fuel: null, wh_gallons: null, wh_drain_pan: null, wh_expansion_tank: null,
+    pump_type: null, bladder_tank_size: null, notes: null,
+    job_components: [], job_items: [],
+  };
+}
+
+/** The whole build book (components with their parts charts) plus conflict pairs. */
+export function useBuildBook() {
+  const [components, setComponents] = useState<BuildComponent[]>([]);
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reload = useCallback(async () => {
+    try {
+      const [c, x] = await Promise.all([
+        supabase.from('components').select('*, component_parts(*)').order('section').order('code'),
+        supabase.from('component_conflicts').select('*'),
+      ]);
+      setComponents((must(c) as BuildComponent[]).map((k) => ({
+        ...k,
+        component_parts: (k.component_parts ?? []).map((p) => ({ ...p, qty: Number(p.qty) })).sort((a, b) => a.line_no - b.line_no),
+      })));
+      setConflicts(must(x) as Conflict[]);
+      setError(null);
+    } catch (e) { setError((e as Error).message); } finally { setLoaded(true); }
+  }, []);
+  useEffect(() => { reload(); }, [reload]);
+  return { components, conflicts, loaded, error, reload };
+}
+
+export const conflictBetween = (conflicts: Conflict[], a: string, b: string) => {
+  const [x, y] = a < b ? [a, b] : [b, a];
+  return conflicts.find((c) => c.component_a === x && c.component_b === y) ?? null;
+};
+
+/** Pairs of chosen components that the build book says can't go together. */
+export function jobConflicts(ids: string[], conflicts: Conflict[], byId: Map<string, BuildComponent>) {
+  const out: string[] = [];
+  for (let i = 0; i < ids.length; i++) for (let k = i + 1; k < ids.length; k++) {
+    const c = conflictBetween(conflicts, ids[i], ids[k]);
+    if (c) out.push(`${byId.get(ids[i])?.code} can't go with ${byId.get(ids[k])?.code}${c.note ? ` (${c.note})` : ''}`);
+  }
+  return out;
+}
+
+export function usePeople() {
+  const [people, setPeople] = useState<Person[]>([]);
+  useEffect(() => { supabase.rpc('people_directory').then(({ data }) => setPeople((data ?? []) as Person[])); }, []);
+  return people;
+}
+
+export type OrderWithJobs = Order & { jobs: Job[] };
+
+export async function loadOrder(id: string): Promise<OrderWithJobs> {
+  const r = must(await supabase.from('orders')
+    .select('*, jobs(*, job_components(component_id, section), job_items(id, item_id, qty), builds(*))')
+    .eq('id', id).single()) as OrderWithJobs;
+  r.jobs = (r.jobs ?? []).sort((a, b) => a.seq - b.seq).map((j) => ({
+    ...j,
+    job_items: (j.job_items ?? []).map((x) => ({ ...x, qty: Number(x.qty) })),
+    builds: (j.builds ?? []).sort((a, b) => b.built_at.localeCompare(a.built_at)),
+  }));
+  return r;
+}
+
+export const activeBuild = (j: Job) => (j.builds ?? []).find((b) => !b.reversed_at) ?? null;
+
+// ---------------- Job labels ----------------
+export interface JobLabel {
+  barcode: string;
+  order: string;
+  seqText: string;     // "1 of 2"
+  customer: string;
+  address: string;
+  installDate: string;
+  tech: string;
+  jobType: string;
+  codes: string;       // "H1-10 · T-1054-A · F-PLAT · B6"
+  flags: string[];     // DIG, PAD 3x3, WALL brick 1.5", SEE NOTE
+}
+export type JobLabelSize = '4x6' | '2x1';
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
+
+function bars(text: string, widthIn: number, dpi: number) {
+  const bits = code128Bits(text);
+  const widthDots = widthIn * dpi;
+  let dots = Math.floor(widthDots / (bits.length + 20));
+  if (dots < 2) dots = Math.max(dots, Math.floor(widthDots / (bits.length + 10)));
+  dots = Math.max(1, dots);
+  let rects = ''; let run = 0;
+  for (let i = 0; i <= bits.length; i++) {
+    if (i < bits.length && bits[i] === '1') { run++; continue; }
+    if (run) rects += `<rect x="${i - run}" y="0" width="${run}" height="1"/>`;
+    run = 0;
+  }
+  return `<svg class="bars" style="width:${((bits.length * dots) / dpi).toFixed(4)}in" viewBox="0 0 ${bits.length} 1" preserveAspectRatio="none" shape-rendering="crispEdges">${rects}</svg>`;
+}
+
+export function jobLabelsDocument(labels: JobLabel[], size: JobLabelSize, dpi = 203): string {
+  const big = size === '4x6';
+  const css = big
+    ? `@page { size: 4in 6in; margin: 0; }
+       .lbl { width: 4in; height: 6in; padding: 0.2in; gap: 0.08in; }
+       .top { display: flex; justify-content: space-between; align-items: baseline; }
+       .ord { font-size: 30pt; font-weight: 800; } .seq { font-size: 16pt; font-weight: 700; }
+       .cust { font-size: 16pt; font-weight: 700; } .addr { font-size: 11pt; }
+       .meta { font-size: 11pt; display: flex; justify-content: space-between; border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 0.05in 0; }
+       .type { font-size: 14pt; font-weight: 700; } .codes { font: 700 18pt 'Courier New', monospace; word-break: break-word; }
+       .flags { display: flex; flex-wrap: wrap; gap: 0.06in; } .flag { border: 2px solid #000; padding: 1px 6px; font-weight: 800; font-size: 11pt; }
+       .bars { height: 1in; margin: auto auto 0; } .code { text-align: center; font: 700 12pt 'Courier New', monospace; }`
+    : `@page { size: 2in 1in; margin: 0; }
+       .lbl { width: 2in; height: 1in; padding: 0.04in 0.1in; }
+       .top { display: flex; justify-content: space-between; font-size: 9pt; font-weight: 800; }
+       .cust, .addr, .meta, .type, .flags { display: none; } .codes { font: 700 7pt 'Courier New', monospace; white-space: nowrap; overflow: hidden; }
+       .bars { flex: 1; min-height: 0; margin: 0 auto; } .code { text-align: center; font: 700 7pt 'Courier New', monospace; }`;
+  const body = labels.map((l) => `<div class="lbl">
+    <div class="top"><span class="ord">${esc(l.order)}</span><span class="seq">Job ${esc(l.seqText)}</span></div>
+    <div class="cust">${esc(l.customer)}</div><div class="addr">${esc(l.address)}</div>
+    <div class="meta"><span>Install ${esc(l.installDate)}</span><span>Tech: ${esc(l.tech || '—')}</span></div>
+    <div class="type">${esc(l.jobType)}</div>
+    <div class="codes">${esc(l.codes || '')}</div>
+    ${l.flags.length ? `<div class="flags">${l.flags.map((f) => `<span class="flag">${esc(f)}</span>`).join('')}</div>` : '<div class="flags"></div>'}
+    ${bars(l.barcode, big ? 3.6 : 1.8, dpi)}
+    <div class="code">${esc(l.barcode)}</div>
+  </div>`).join('');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Job labels</title><style>
+    ${css}
+    html, body { margin: 0; padding: 0; }
+    body { -webkit-print-color-adjust: exact; print-color-adjust: exact; font-family: Helvetica, Arial, sans-serif; color: #000; }
+    .lbl { box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; break-after: page; page-break-after: always; }
+    .lbl:last-child { break-after: auto; page-break-after: auto; }
+    .bars { display: block; fill: #000; }
+  </style></head><body>${body}</body></html>`;
+}
+
+export function printHtml(html: string): Promise<void> {
+  return new Promise((resolve) => {
+    const f = document.createElement('iframe');
+    f.setAttribute('aria-hidden', 'true');
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+    document.body.appendChild(f);
+    const done = () => { setTimeout(() => f.remove(), 1000); resolve(); };
+    f.onload = () => {
+      const w = f.contentWindow;
+      if (!w) return done();
+      w.addEventListener('afterprint', done);
+      w.focus();
+      w.print();
+      setTimeout(done, 60_000);
+    };
+    f.srcdoc = html;
+  });
+}
+
+/** Builds the label text for each job of an order. */
+export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponent>, techName: string): JobLabel[] {
+  const sectionOrder: Section[] = ['head', 'tank', 'finish', 'brine'];
+  return o.jobs.map((j) => {
+    const comps = sectionOrder
+      .map((s) => j.job_components?.find((c) => c.section === s))
+      .map((c) => (c ? byId.get(c.component_id) : undefined))
+      .filter((c): c is BuildComponent => !!c && !c.is_none);
+    const flags: string[] = [];
+    if (j.digging) flags.push('DIG');
+    if (j.pad) flags.push(`PAD${j.pad_size_in ? ` ${j.pad_size_in}` : ''}`);
+    if (j.wall_drill) flags.push(`WALL ${j.wall_type ?? ''} ${j.wall_hole_size_in ?? ''}"`.replace(/\s+/g, ' ').trim());
+    if (comps.some((c) => c.notes) || j.notes) flags.push('SEE NOTE');
+    return {
+      barcode: jobCode(j.number ?? 0),
+      order: orderCode(o.number),
+      seqText: `${j.seq} of ${o.jobs.length}`,
+      customer: o.customer_name,
+      address: o.address,
+      installDate: new Date(`${o.requested_install_date}T12:00:00`).toLocaleDateString(),
+      tech: techName,
+      jobType: jobTypeLabel(j.job_type),
+      codes: comps.map((c) => c.code).join(' · '),
+      flags,
+    };
+  });
+}

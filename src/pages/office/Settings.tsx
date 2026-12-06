@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useData } from '../../lib/data';
+import { ROLE_LABEL } from '../../lib/format';
 import { must, supabase } from '../../lib/supabase';
 import type { Profile, Role } from '../../lib/types';
 import { ErrorMsg, Field } from '../../components/ui';
@@ -34,7 +35,7 @@ export default function Settings() {
     }, `Updated ${next.full_name}.`);
   }
 
-  const roleOptions: Role[] = me.role === 'owner' ? ['tech', 'manager', 'owner'] : ['tech', 'manager'];
+  const roleOptions: Role[] = me.role === 'owner' ? ['tech', 'sales', 'dispatch', 'shop', 'manager', 'owner'] : ['tech', 'sales', 'dispatch', 'shop', 'manager'];
   const [np, setNp] = useState({ full_name: '', email: '', password: '', role: 'tech' as Role, truck_id: '' });
   const [adding, setAdding] = useState(false);
 
@@ -66,7 +67,7 @@ export default function Settings() {
             <Field label="Temporary password" id="np-pw" hint="At least 8 characters"><input id="np-pw" type="text" autoComplete="off" value={np.password} onChange={(e) => setNp({ ...np, password: e.target.value })} /></Field>
             <Field label="Role" id="np-role">
               <select id="np-role" value={np.role} onChange={(e) => setNp({ ...np, role: e.target.value as Role })}>
-                {roleOptions.map((r) => <option key={r} value={r}>{r === 'manager' ? 'Inventory manager' : r === 'owner' ? 'Owner' : 'Tech'}</option>)}
+                {roleOptions.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
               </select>
             </Field>
             <Field label="Truck" id="np-truck">
@@ -93,7 +94,7 @@ export default function Settings() {
                     <td className="small">{p.email}</td>
                     <td>
                       <select className="inp" aria-label={`Role for ${p.full_name}`} value={p.role} disabled={locked} onChange={(e) => updatePerson(p, { role: e.target.value as Role })}>
-                        {(locked ? ['owner' as Role] : roleOptions).map((r) => <option key={r} value={r}>{r === 'manager' ? 'Inventory manager' : r === 'owner' ? 'Owner' : 'Tech'}</option>)}
+                        {(locked ? ['owner' as Role] : roleOptions).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                       </select>
                     </td>
                     <td>

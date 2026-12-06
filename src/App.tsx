@@ -17,6 +17,11 @@ import AuditRun from './pages/office/AuditRun';
 import Settings from './pages/office/Settings';
 import InventorySettings from './pages/office/InventorySettings';
 import QuotesPage from './pages/office/quotes/QuotesPage';
+import BuildBook from './pages/office/BuildBook';
+import Orders from './pages/office/Orders';
+import OrderEdit from './pages/office/OrderEdit';
+import PullList from './pages/office/PullList';
+import Shop from './pages/office/Shop';
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -54,11 +59,36 @@ export default function App() {
     );
   }
 
+  // Sales, dispatch and shop get only the build workflow.
+  if (me.role === 'sales' || me.role === 'dispatch' || me.role === 'shop') {
+    const home = me.role === 'shop' ? '/shop' : '/orders';
+    return (
+      <DataProvider me={me}>
+        <Routes>
+          <Route element={<OfficeLayout />}>
+            <Route path="/orders" element={<Orders />} />
+            <Route path="/orders/new" element={<OrderEdit />} />
+            <Route path="/orders/:id" element={<OrderEdit />} />
+            {me.role !== 'sales' && <Route path="/pull" element={<PullList />} />}
+            {me.role === 'shop' && <Route path="/shop" element={<Shop />} />}
+          </Route>
+          <Route path="*" element={<Navigate to={home} replace />} />
+        </Routes>
+      </DataProvider>
+    );
+  }
+
   return (
     <DataProvider me={me}>
       <Routes>
         <Route element={<OfficeLayout />}>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/orders" element={<Orders />} />
+          <Route path="/orders/new" element={<OrderEdit />} />
+          <Route path="/orders/:id" element={<OrderEdit />} />
+          <Route path="/pull" element={<PullList />} />
+          <Route path="/shop" element={<Shop />} />
+          <Route path="/build-book" element={<BuildBook />} />
           <Route path="/items/new" element={<ItemEdit />} />
           <Route path="/items/:id" element={<ItemEdit />} />
           <Route path="/bulk" element={<BulkBuy />} />
