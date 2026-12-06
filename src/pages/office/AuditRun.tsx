@@ -248,7 +248,7 @@ export default function AuditRun() {
           </div>
           <div className="row">
             <button className="btn primary" disabled={busy || counts.length === 0} onClick={complete}>Approve adjustments + complete</button>
-            <Link className="btn" to="/">Open reorder list</Link>
+            <Link className="btn" to="/inventory?tab=reorder">Open reorder list</Link>
           </div>
         </section>
       ) : (

@@ -1,41 +1,47 @@
 import { useState } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
+import { Link, Outlet, useLocation } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useData } from '../lib/data';
 import { ROLE_LABEL } from '../lib/format';
+import { appForPath, foldersFor, ICONS } from '../lib/apps';
 import ChangePassword from './ChangePassword';
 
+/** Slim bar: Home button, where you are (folder › app), and the account menu. No row of tabs. */
 export default function OfficeLayout() {
   const { me } = useData();
+  const loc = useLocation();
   const [pw, setPw] = useState(false);
-  const all = [
-    { to: '/', label: 'Inventory', end: true, roles: ['manager', 'owner'] },
-    { to: '/orders', label: 'Orders', roles: ['sales', 'dispatch', 'shop', 'manager', 'owner'] },
-    { to: '/pull', label: 'Pull list', roles: ['dispatch', 'shop', 'manager', 'owner'] },
-    { to: '/shop', label: 'Shop', roles: ['shop', 'manager', 'owner'] },
-    { to: '/build-book', label: 'Build book', roles: ['manager', 'owner'] },
-    { to: '/tickets', label: 'Tickets', roles: ['manager', 'owner'] },
-    { to: '/audits', label: 'Audits', roles: ['manager', 'owner'] },
-    { to: '/quotes', label: 'Quotes', roles: ['manager', 'owner'] },
-    { to: '/bulk', label: 'Bulk buy', roles: ['manager', 'owner'] },
-    { to: '/inventory-settings', label: 'Inventory settings', roles: ['manager', 'owner'] },
-    { to: '/settings', label: 'Company settings', roles: ['manager', 'owner'] },
-    { to: '/truck', label: 'Tech view', roles: ['manager', 'owner'] },
-  ];
-  const links = all.filter((l) => l.roles.includes(me.role));
+  const [menu, setMenu] = useState(false);
+  const here = appForPath(loc.pathname, loc.search);
+  const onHome = loc.pathname === '/';
+  const folderId = loc.pathname.startsWith('/apps/') ? loc.pathname.split('/')[2] : null;
+  const folder = folderId ? foldersFor(me.role).find((f) => f.id === folderId) : here?.folder;
+  const single = foldersFor(me.role).length === 1;
+
   return (
     <>
-      <header className="topbar">
-        <div className="brand">Integrity Inventory</div>
-        <nav className="nav" aria-label="Main">
-          {links.map((l) => (
-            <NavLink key={l.to} to={l.to} end={l.end} className={({ isActive }) => (isActive ? 'active' : '')}>{l.label}</NavLink>
-          ))}
+      <header className="topbar slim">
+        {!onHome && !(single && folderId) && (
+          <Link to={single ? `/apps/${foldersFor(me.role)[0].id}` : '/'} className="home-btn" aria-label="Home">
+            <span className="hs-glyph" style={{ width: 22, height: 22 }}>{ICONS.grid}</span>
+          </Link>
+        )}
+        <nav className="crumbs" aria-label="Breadcrumb">
+          {onHome && <span className="brand">Integrity Inventory</span>}
+          {!onHome && folder && (here || folderId) && (
+            folderId ? <span className="brand">{folder.label}</span>
+              : <><Link to={`/apps/${folder.id}`}>{folder.label}</Link><span aria-hidden> › </span><span className="brand">{here?.app.label}</span></>
+          )}
+          {!onHome && !folder && <span className="brand">Integrity Inventory</span>}
         </nav>
         <div className="who">
-          <span>{me.full_name} · {ROLE_LABEL[me.role] ?? me.role}</span>
-          <button className="linkbtn" onClick={() => setPw(true)}>Change password</button>
-          <button className="linkbtn" onClick={() => supabase.auth.signOut()}>Sign out</button>
+          <button className="linkbtn" aria-expanded={menu} onClick={() => setMenu(!menu)}>{me.full_name} · {ROLE_LABEL[me.role] ?? me.role} ▾</button>
+          {menu && (
+            <div className="menu" role="menu" onMouseLeave={() => setMenu(false)}>
+              <button role="menuitem" onClick={() => { setMenu(false); setPw(true); }}>Change password</button>
+              <button role="menuitem" onClick={() => supabase.auth.signOut()}>Sign out</button>
+            </div>
+          )}
         </div>
       </header>
       <Outlet />

@@ -150,7 +150,7 @@ export default function TechHome() {
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div className="sub">Hi, {me.full_name}</div>
           {isManager
-            ? <Link to="/" style={{ color: 'var(--on-dark-2)', fontSize: 14 }}>← Office</Link>
+            ? <Link to="/" style={{ color: 'var(--on-dark-2)', fontSize: 14 }}>← Home</Link>
             : (
               <span className="row" style={{ gap: 14 }}>
                 <button className="linkbtn" style={{ fontSize: 13 }} onClick={() => setPwOpen(true)}>Change password</button>

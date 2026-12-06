@@ -22,6 +22,7 @@ import Orders from './pages/office/Orders';
 import OrderEdit from './pages/office/OrderEdit';
 import PullList from './pages/office/PullList';
 import Shop from './pages/office/Shop';
+import { FolderScreen, HomeScreen } from './pages/Home';
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -61,18 +62,19 @@ export default function App() {
 
   // Sales, dispatch and shop get only the build workflow.
   if (me.role === 'sales' || me.role === 'dispatch' || me.role === 'shop') {
-    const home = me.role === 'shop' ? '/shop' : '/orders';
     return (
       <DataProvider me={me}>
         <Routes>
           <Route element={<OfficeLayout />}>
+            <Route path="/" element={<HomeScreen />} />
+            <Route path="/apps/:folder" element={<FolderScreen />} />
             <Route path="/orders" element={<Orders />} />
             <Route path="/orders/new" element={<OrderEdit />} />
             <Route path="/orders/:id" element={<OrderEdit />} />
             {me.role !== 'sales' && <Route path="/pull" element={<PullList />} />}
             {me.role === 'shop' && <Route path="/shop" element={<Shop />} />}
           </Route>
-          <Route path="*" element={<Navigate to={home} replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </DataProvider>
     );
@@ -82,7 +84,9 @@ export default function App() {
     <DataProvider me={me}>
       <Routes>
         <Route element={<OfficeLayout />}>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={<HomeScreen />} />
+          <Route path="/apps/:folder" element={<FolderScreen />} />
+          <Route path="/inventory" element={<Dashboard />} />
           <Route path="/orders" element={<Orders />} />
           <Route path="/orders/new" element={<OrderEdit />} />
           <Route path="/orders/:id" element={<OrderEdit />} />

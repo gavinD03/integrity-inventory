@@ -195,3 +195,40 @@ html, body { overflow-x: hidden; }
 .browse-list { max-height: 42vh; overflow-y: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line-2); border-radius: 12px; padding: 0 10px; }
 .picked-head { font-weight: 700; font-size: 14px; padding: 12px 0 4px; border-top: 1px solid var(--line-2); margin-top: 6px; }
 .grid3 { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+
+/* ---------- Home screen (iPhone-style launcher) ---------- */
+.topbar.slim { flex-wrap: nowrap; gap: 12px; padding: 10px 16px; position: relative; }
+.home-btn { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: rgba(255,255,255,.1); color: var(--on-dark); flex: none; }
+.home-btn:hover { background: rgba(255,255,255,.18); }
+.crumbs { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--on-dark-2); font-size: 15px; }
+.crumbs a { color: var(--on-dark-2); text-decoration: none; }
+.crumbs a:hover { color: var(--on-dark); }
+.crumbs .brand { color: var(--on-dark); }
+.topbar .who { position: relative; }
+.topbar .menu { position: absolute; right: 0; top: calc(100% + 6px); background: var(--surface); color: var(--ink); border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.2); padding: 6px; display: flex; flex-direction: column; min-width: 180px; z-index: 40; }
+.topbar .menu button { background: none; border: 0; text-align: left; padding: 10px 12px; border-radius: 8px; font: inherit; cursor: pointer; color: inherit; }
+.topbar .menu button:hover { background: var(--line-2); }
+
+.hs { min-height: calc(100vh - 60px); padding: 40px 20px 60px; background: radial-gradient(1200px 600px at 20% -10%, #dfeee8, transparent), radial-gradient(900px 500px at 110% 10%, #e3ebf6, transparent), var(--ground); }
+.hs-greet, .hs-folder-title { max-width: 720px; margin: 0 auto 28px; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+.hs-folder-title { text-align: center; }
+.hs-grid { max-width: 720px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 28px 18px; justify-items: center; }
+.hs-app { display: flex; flex-direction: column; align-items: center; gap: 8px; text-decoration: none; color: var(--ink); width: 96px; -webkit-tap-highlight-color: transparent; }
+.hs-tile { width: 76px; height: 76px; border-radius: 18px; display: grid; place-items: center; color: #fff; box-shadow: 0 6px 16px rgba(20,40,30,.18), inset 0 1px 0 rgba(255,255,255,.25); transition: transform .12s ease; }
+.hs-app:active .hs-tile, .hs-app:hover .hs-tile { transform: scale(.95); }
+.hs-glyph { display: block; width: 38px; height: 38px; }
+.hs-label { font-size: 13px; font-weight: 600; text-align: center; line-height: 1.2; }
+.hs-folder { background: rgba(255,255,255,.55); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(0,0,0,.06); grid-template-columns: repeat(3, 18px); grid-auto-rows: 18px; gap: 5px; place-content: center; }
+.hs-mini { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; color: #fff; }
+.hs-mini .hs-glyph { width: 12px; height: 12px; }
+@media (max-width: 480px) {
+  .hs { padding: 28px 12px 40px; }
+  .hs-grid { grid-template-columns: repeat(4, 1fr); gap: 22px 6px; }
+  .hs-app { width: 76px; }
+  .hs-tile { width: 62px; height: 62px; border-radius: 15px; }
+  .hs-glyph { width: 30px; height: 30px; }
+  .hs-folder { grid-template-columns: repeat(3, 14px); grid-auto-rows: 14px; gap: 4px; }
+  .hs-mini { width: 14px; height: 14px; border-radius: 4px; }
+  .hs-mini .hs-glyph { width: 10px; height: 10px; }
+  .hs-label { font-size: 12px; }
+}

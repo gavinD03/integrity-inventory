@@ -1,0 +1,92 @@
+import type { ReactNode } from 'react';
+import type { Role } from './types';
+
+// Simple line icons (24×24, white stroke on the colored tile).
+const I = ({ children }: { children: ReactNode }) => (
+  <svg viewBox="0 0 24 24" width="100%" height="100%" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
+);
+export const ICONS = {
+  box: <I><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z" /><path d="m3 7.5 9 4.5 9-4.5M12 12v9" /></I>,
+  cart: <I><path d="M3 4h2l2.2 10.5a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2" /><circle cx="9" cy="19" r="1.4" /><circle cx="17" cy="19" r="1.4" /></I>,
+  receive: <I><path d="M12 3v11m0 0-4-4m4 4 4-4" /><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" /></I>,
+  ticket: <I><path d="M4 7a2 2 0 0 0 2-2h12a2 2 0 0 0 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 0-2 2H6a2 2 0 0 0-2-2v-3a2 2 0 0 0 0-4z" /><path d="M9 9h6M9 12h6M9 15h4" /></I>,
+  audit: <I><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4V3h6v1" /><path d="m9 13 2 2 4-4" /></I>,
+  plus: <I><path d="M12 5v14M5 12h14" /></I>,
+  orders: <I><path d="M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" /><path d="M14 3v4h4M9 12h6M9 16h6" /></I>,
+  newOrder: <I><path d="M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" /><path d="M14 3v4h4M12 11v6M9 14h6" /></I>,
+  pull: <I><path d="M9 6h11M9 12h11M9 18h11" /><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2" /></I>,
+  wrench: <I><path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5a4 4 0 0 0-2-2z" /><path d="M14.5 6.5 17 4l3 3-2.5 2.5" /></I>,
+  book: <I><path d="M5 4h9a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><path d="M5 17a3 3 0 0 1 3-3h9M9 8h5" /></I>,
+  truck: <I><path d="M3 6h11v10H3zM14 9h4l3 3v4h-7z" /><circle cx="7" cy="17.5" r="1.8" /><circle cx="17" cy="17.5" r="1.8" /></I>,
+  done: <I><circle cx="12" cy="12" r="8.5" /><path d="m8.5 12 2.5 2.5 4.5-5" /></I>,
+  sliders: <I><path d="M5 4v16M12 4v16M19 4v16" /><circle cx="5" cy="9" r="2" fill="currentColor" /><circle cx="12" cy="15" r="2" fill="currentColor" /><circle cx="19" cy="7" r="2" fill="currentColor" /></I>,
+  gear: <I><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" /></I>,
+  tag: <I><path d="M3 12V4h8l9.5 9.5a1.5 1.5 0 0 1 0 2L15 21a1.5 1.5 0 0 1-2 0z" /><circle cx="7.5" cy="8" r="1.4" /></I>,
+  stack: <I><path d="m12 3 9 4.5-9 4.5-9-4.5z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" /></I>,
+  grid: <I><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></I>,
+};
+
+export interface AppDef { id: string; label: string; to: string; icon: keyof typeof ICONS; roles: Role[] }
+export interface FolderDef { id: string; label: string; color: string; apps: AppDef[] }
+
+const M: Role[] = ['manager', 'owner'];
+
+export const FOLDERS: FolderDef[] = [
+  {
+    id: 'inventory', label: 'Inventory', color: 'linear-gradient(160deg, #2f9e7a, #0f6b52)',
+    apps: [
+      { id: 'stock', label: 'Stock', to: '/inventory', icon: 'box', roles: M },
+      { id: 'reorder', label: 'Reorder', to: '/inventory?tab=reorder', icon: 'cart', roles: M },
+      { id: 'receive', label: 'Receive', to: '/inventory?tab=receive', icon: 'receive', roles: M },
+      { id: 'tickets', label: 'Tickets', to: '/tickets', icon: 'ticket', roles: M },
+      { id: 'audits', label: 'Audits', to: '/audits', icon: 'audit', roles: M },
+      { id: 'additem', label: 'Add item', to: '/items/new', icon: 'plus', roles: M },
+    ],
+  },
+  {
+    id: 'sales', label: 'Sales', color: 'linear-gradient(160deg, #4a8fe7, #1f5fbf)',
+    apps: [
+      { id: 'orders', label: 'Orders', to: '/orders', icon: 'orders', roles: ['sales', 'dispatch', 'shop', ...M] },
+      { id: 'neworder', label: 'New order', to: '/orders/new', icon: 'newOrder', roles: ['sales', 'dispatch', ...M] },
+      { id: 'pull', label: 'Pull list', to: '/pull', icon: 'pull', roles: ['dispatch', 'shop', ...M] },
+      { id: 'shop', label: 'Shop builds', to: '/shop', icon: 'wrench', roles: ['shop', ...M] },
+      { id: 'buildbook', label: 'Build book', to: '/build-book', icon: 'book', roles: M },
+    ],
+  },
+  {
+    id: 'tech', label: 'Tech', color: 'linear-gradient(160deg, #f2a33a, #d9731b)',
+    apps: [
+      { id: 'truck', label: 'Truck view', to: '/truck', icon: 'truck', roles: M },
+      { id: 'closejob', label: 'Close a job', to: '/job', icon: 'done', roles: M },
+    ],
+  },
+  {
+    id: 'settings', label: 'Settings', color: 'linear-gradient(160deg, #8e9aa3, #5d6870)',
+    apps: [
+      { id: 'invsettings', label: 'Inventory settings', to: '/inventory-settings', icon: 'sliders', roles: M },
+      { id: 'company', label: 'Company settings', to: '/settings', icon: 'gear', roles: M },
+      { id: 'quotes', label: 'Quotes', to: '/quotes', icon: 'tag', roles: M },
+      { id: 'bulk', label: 'Bulk buy', to: '/bulk', icon: 'stack', roles: M },
+    ],
+  },
+];
+
+/** Folders and apps this role can open (empty folders are hidden). */
+export function foldersFor(role: Role): FolderDef[] {
+  return FOLDERS.map((f) => ({ ...f, apps: f.apps.filter((a) => a.roles.includes(role)) })).filter((f) => f.apps.length);
+}
+
+/** The app (and its folder) a path belongs to, for the top bar. */
+export function appForPath(path: string, search: string): { folder: FolderDef; app: AppDef } | null {
+  const full = path + search;
+  let best: { folder: FolderDef; app: AppDef; score: number } | null = null;
+  for (const folder of FOLDERS) for (const app of folder.apps) {
+    const [p, q] = app.to.split('?');
+    const pathMatch = path === p || (p !== '/' && path.startsWith(`${p}/`) && !(p === '/orders' && path === '/orders/new'));
+    if (!pathMatch) continue;
+    const score = p.length + (q && full.includes(q) ? 100 : q ? -1000 : 0);
+    if (!best || score > best.score) best = { folder, app, score };
+  }
+  if (path.startsWith('/items/') && !best) { const f = FOLDERS[0]; return { folder: f, app: f.apps[0] }; }
+  return best && best.score > 0 ? { folder: best.folder, app: best.app } : null;
+}

@@ -68,7 +68,7 @@ export default function ItemEdit() {
   const spare = spareCheck(f, settings);
   const level = serviceLevel(f, settings);
 
-  if (id && !existing) return <main className="page"><p>Item not found. <Link to="/">Back to inventory</Link></p></main>;
+  if (id && !existing) return <main className="page"><p>Item not found. <Link to="/inventory">Back to inventory</Link></p></main>;
 
   async function save() {
     if (!f.name.trim()) { setError('Name is required'); return; }
@@ -135,7 +135,7 @@ export default function ItemEdit() {
     const { error } = await supabase.from('items').update({ active: false }).eq('id', f.id);
     setBusy(false);
     if (error) setError(error.message);
-    else { await refresh(); nav('/'); }
+    else { await refresh(); nav('/inventory'); }
   }
 
   const isBox = f.mode === 'box';
@@ -146,7 +146,7 @@ export default function ItemEdit() {
     <main className="page">
       <div className="page-head">
         <div>
-          <Link to="/" className="small">← Inventory</Link>
+          <Link to="/inventory" className="small">← Inventory</Link>
           <h1 style={{ marginTop: 4 }}>{f.id ? f.name || 'Edit item' : 'Add item'}</h1>
           {f.id && <p className="muted" style={{ margin: '4px 0 0' }}>Warehouse on hand: <span className="mono">{piecesLabel(f, qty(f.id, warehouse?.id))} pcs</span> · change quantities through receiving, tickets or an audit</p>}
         </div>
@@ -254,7 +254,7 @@ export default function ItemEdit() {
           <ErrorMsg error={error} />
           <div className="row">
             <button className="btn primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save item'}</button>
-            <Link className="btn" to="/">Cancel</Link>
+            <Link className="btn" to="/inventory">Cancel</Link>
             {f.id && <button className="btn" style={{ marginLeft: 'auto' }} onClick={archive} disabled={busy}>Archive</button>}
           </div>
         </div>
