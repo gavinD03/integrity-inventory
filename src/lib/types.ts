@@ -224,6 +224,8 @@ export interface ComponentPart {
   component_id?: string;
   line_no: number;
   action: PartAction;
+  /** Verify lines: what to check (checklist text; never stock). */
+  label?: string | null;
   item_id: string | null;
   returns_item_id: string | null;
   spec: string | null;
@@ -240,6 +242,9 @@ export interface BuildComponent {
   notes: string | null;
   is_none: boolean;
   active: boolean;
+  /** Prebuilt unit this is built on (e.g. a complete WS1 valve): comes out of stock as one item; its insides aren't inventoried. */
+  base_item_id?: string | null;
+  base_qty?: number;
   component_parts?: ComponentPart[];
 }
 

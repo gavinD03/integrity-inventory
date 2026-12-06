@@ -53,7 +53,14 @@ export default function Lookbook() {
               </button>
               {isOpen && (
                 <div style={{ padding: '0 16px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {parts.length === 0 && <div className="small muted">{c.is_none ? 'This is the “none” option.' : 'No parts listed yet.'}</div>}
+                  {c.base_item_id && (() => { const b = itemById(c.base_item_id); return (
+                    <div className="pick-row">
+                      <span className="pill dark-pill" style={{ minWidth: 64, textAlign: 'center' }}>Base</span>
+                      {b && <ItemThumb item={b} size={40} />}
+                      <div className="grow"><div style={{ fontWeight: 700 }}>{b?.name ?? 'Archived item'}{Number(c.base_qty) !== 1 ? ` × ${c.base_qty}` : ''}</div><div className="small muted">{[b?.sku, 'prebuilt, comes with the parts below'].filter(Boolean).join(' · ')}</div></div>
+                    </div>
+                  ); })()}
+                  {parts.length === 0 && !c.base_item_id && <div className="small muted">{c.is_none ? 'This is the “none” option.' : 'No parts listed yet.'}</div>}
                   {parts.map((p) => {
                     const it = p.item_id ? itemById(p.item_id) : undefined;
                     const back = p.returns_item_id ? itemById(p.returns_item_id) : undefined;
@@ -62,8 +69,8 @@ export default function Lookbook() {
                         <span className={`pill ${p.action === 'verify' ? 'grey' : p.action === 'remove' ? 'amber' : 'ok'}`} style={{ minWidth: 64, textAlign: 'center' }}>{ACTION_LABEL[p.action]}</span>
                         {it && <ItemThumb item={it} size={40} />}
                         <div className="grow">
-                          <div style={{ fontWeight: 600 }}>{it?.name ?? p.spec ?? '—'}{p.qty !== 1 ? ` × ${p.qty}` : ''}</div>
-                          <div className="small muted">{[it?.sku, it ? p.spec : null, back ? `replaces ${back.name}` : null].filter(Boolean).join(' · ')}</div>
+                          <div style={{ fontWeight: 600 }}>{p.action === 'verify' ? (p.label || p.spec || '—') : (it?.name ?? '—')}{p.qty !== 1 ? ` × ${p.qty}` : ''}</div>
+                          <div className="small muted">{[it?.sku, p.action === 'verify' ? (p.label ? p.spec : null) : p.spec, back ? `replaces ${back.name}` : null].filter(Boolean).join(' · ')}</div>
                         </div>
                       </div>
                     );

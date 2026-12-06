@@ -55,6 +55,7 @@ export function useBuildBook() {
       ]);
       setComponents((must(c) as BuildComponent[]).map((k) => ({
         ...k,
+        base_qty: Number(k.base_qty ?? 1),
         component_parts: (k.component_parts ?? []).map((p) => ({ ...p, qty: Number(p.qty) })).sort((a, b) => a.line_no - b.line_no),
       })));
       setConflicts(must(x) as Conflict[]);

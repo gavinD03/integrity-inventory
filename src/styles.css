@@ -238,3 +238,4 @@ html, body { overflow-x: hidden; }
 .tech-apps .hs-app { background: none; border: 0; font: inherit; cursor: pointer; width: 84px; padding: 0; }
 .tech-tile { background: linear-gradient(160deg, #f2a33a, #d9731b); width: 64px; height: 64px; border-radius: 16px; }
 .tech-tile .hs-glyph { width: 32px; height: 32px; }
+.pill.dark-pill { background: var(--dark); color: var(--on-dark); }

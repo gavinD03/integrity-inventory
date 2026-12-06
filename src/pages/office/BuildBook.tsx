@@ -6,7 +6,7 @@ import { SECTIONS, type BuildComponent, type ComponentPart, type PartAction, typ
 import { ErrorMsg } from '../../components/ui';
 
 const nextRev = (r: string) => (/^[A-Y]$/.test(r) ? String.fromCharCode(r.charCodeAt(0) + 1) : /^\d+$/.test(r) ? String(Number(r) + 1) : `${r}+`);
-const blank = (section: Section): BuildComponent => ({ id: '', code: '', section, name: '', revision: 'A', revised_on: new Date().toISOString().slice(0, 10), notes: null, is_none: false, active: true, component_parts: [] });
+const blank = (section: Section): BuildComponent => ({ id: '', code: '', section, name: '', revision: 'A', revised_on: new Date().toISOString().slice(0, 10), notes: null, is_none: false, active: true, base_item_id: null, base_qty: 1, component_parts: [] });
 
 /** The laminated build pages as data: one component per page, with its parts chart. */
 export default function BuildBook() {
@@ -38,7 +38,7 @@ export default function BuildBook() {
     setDraft((d) => d && ({ ...d, component_parts: (d.component_parts ?? []).map((p, i) => (i === idx ? { ...p, ...patch } : p)) }));
   const addPart = () => setDraft((d) => d && ({
     ...d,
-    component_parts: [...(d.component_parts ?? []), { line_no: (d.component_parts?.length ?? 0) + 1, action: 'verify' as PartAction, item_id: null, returns_item_id: null, spec: null, qty: 1 }],
+    component_parts: [...(d.component_parts ?? []), { line_no: (d.component_parts?.length ?? 0) + 1, action: 'verify' as PartAction, label: '', item_id: null, returns_item_id: null, spec: null, qty: 1 }],
   }));
   const removePart = (idx: number) => setDraft((d) => d && ({ ...d, component_parts: (d.component_parts ?? []).filter((_, i) => i !== idx).map((p, i) => ({ ...p, line_no: i + 1 })) }));
   const movePart = (idx: number, dir: -1 | 1) => setDraft((d) => {
@@ -60,7 +60,8 @@ export default function BuildBook() {
     if (!/^[A-Z0-9][A-Z0-9-]*$/.test(code)) { setError('Code: letters, numbers and dashes only (e.g. H1-10).'); return; }
     if (!draft.name.trim()) { setError('Give it a name.'); return; }
     for (const p of draft.component_parts ?? []) {
-      if ((p.action === 'add' || p.action === 'remove' || p.action === 'swap') && !p.item_id) { setError(`Line ${p.line_no}: pick the part.`); return; }
+      if (p.action === 'verify' && !p.label?.trim()) { setError(`Line ${p.line_no}: say what to verify.`); return; }
+      if ((p.action === 'add' || p.action === 'remove' || p.action === 'swap') && !p.item_id) { setError(`Line ${p.line_no}: pick the part from stock.`); return; }
       if (p.action === 'swap' && !p.returns_item_id) { setError(`Line ${p.line_no}: a swap needs the part that goes back to stock.`); return; }
       if (!(p.qty > 0)) { setError(`Line ${p.line_no}: quantity must be more than 0.`); return; }
     }
@@ -68,15 +69,15 @@ export default function BuildBook() {
     try {
       const isNew = !draft.id;
       const rev = !isNew && pageChanged && bump ? nextRev(draft.revision) : draft.revision;
-      const row = { code, section: draft.section, name: draft.name.trim(), revision: rev, revised_on: !isNew && pageChanged && bump ? new Date().toISOString().slice(0, 10) : draft.revised_on, notes: draft.notes?.trim() || null, is_none: draft.is_none, active: draft.active };
+      const row = { base_item_id: draft.base_item_id || null, base_qty: Number(draft.base_qty) > 0 ? Number(draft.base_qty) : 1, code, section: draft.section, name: draft.name.trim(), revision: rev, revised_on: !isNew && pageChanged && bump ? new Date().toISOString().slice(0, 10) : draft.revised_on, notes: draft.notes?.trim() || null, is_none: draft.is_none, active: draft.active };
       const saved = must(isNew
         ? await supabase.from('components').insert(row).select('id').single()
         : await supabase.from('components').update(row).eq('id', draft.id).select('id').single()) as { id: string };
       const id = saved.id;
       must(await supabase.from('component_parts').delete().eq('component_id', id).select('id'));
       const parts = (draft.component_parts ?? []).map((p, i) => ({
-        component_id: id, line_no: i + 1, action: p.action,
-        item_id: p.item_id || null, returns_item_id: p.action === 'swap' ? p.returns_item_id : null,
+        component_id: id, line_no: i + 1, action: p.action, label: p.action === 'verify' ? (p.label?.trim() || null) : null,
+        item_id: p.action === 'verify' ? null : (p.item_id || null), returns_item_id: p.action === 'swap' ? p.returns_item_id : null,
         spec: p.spec?.trim() || null, qty: p.qty,
       }));
       if (parts.length) must(await supabase.from('component_parts').insert(parts).select('id'));
@@ -151,6 +152,18 @@ export default function BuildBook() {
                 </div>
               </div>
 
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <h2>Built on</h2>
+                <p className="small muted" style={{ margin: 0 }}>The prebuilt unit this starts from, e.g. a complete WS1 valve. It comes out of stock as one item; the parts already inside it are only verified, never counted.</p>
+                <div className="row" style={{ flexWrap: 'nowrap' }}>
+                  <select aria-label="Base unit" value={draft.base_item_id ?? ''} onChange={(e) => setDraft({ ...draft, base_item_id: e.target.value || null })}>
+                    <option value="">No base (parts only)</option>
+                    {sortedItems.map((i) => <option key={i.id} value={i.id}>{i.sku ? `${i.sku} · ` : ''}{i.name}</option>)}
+                  </select>
+                  {draft.base_item_id && <input aria-label="Base quantity" type="number" min={1} step="any" value={draft.base_qty ?? 1} onChange={(e) => setDraft({ ...draft, base_qty: Number(e.target.value) })} style={{ maxWidth: 80, textAlign: 'right' }} />}
+                </div>
+              </div>
+
               <div className="card flush">
                 <div className="row" style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', justifyContent: 'space-between' }}>
                   <h2>Parts chart</h2>
@@ -170,10 +183,14 @@ export default function BuildBook() {
                             </select>
                           </td>
                           <td>
-                            <select aria-label={`Line ${idx + 1} part`} value={p.item_id ?? ''} onChange={(e) => setPart(idx, { item_id: e.target.value || null })}>
-                              <option value="">{p.action === 'verify' ? '(none: just check it)' : 'Pick a part…'}</option>
-                              {sortedItems.map((i) => <option key={i.id} value={i.id}>{i.sku ? `${i.sku} · ` : ''}{i.name}</option>)}
-                            </select>
+                            {p.action === 'verify' ? (
+                              <input aria-label={`Line ${idx + 1} what to verify`} value={p.label ?? ''} onChange={(e) => setPart(idx, { label: e.target.value })} placeholder="What to check, e.g. Injector (inside the valve)" />
+                            ) : (
+                              <select aria-label={`Line ${idx + 1} part`} value={p.item_id ?? ''} onChange={(e) => setPart(idx, { item_id: e.target.value || null })}>
+                                <option value="">Pick a part from stock…</option>
+                                {sortedItems.map((i) => <option key={i.id} value={i.id}>{i.sku ? `${i.sku} · ` : ''}{i.name}</option>)}
+                              </select>
+                            )}
                           </td>
                           <td>
                             {p.action === 'swap' ? (
@@ -195,7 +212,7 @@ export default function BuildBook() {
                     </tbody>
                   </table>
                 </div>
-                <div className="small muted" style={{ padding: '10px 16px' }}>Verify: no stock movement. Add: takes the part. Swap: takes the part and puts the removed one back. Remove: puts the part back.</div>
+                <div className="small muted" style={{ padding: '10px 16px' }}>Verify: a checklist line for parts already inside the base (never touches stock). Add: takes the part from your supplies. Swap: takes the part and puts the one you took out back on the shelf. Remove: puts the part back.</div>
               </div>
 
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -227,5 +244,5 @@ export default function BuildBook() {
 }
 
 function strip(p: ComponentPart) {
-  return { line_no: p.line_no, action: p.action, item_id: p.item_id, returns_item_id: p.returns_item_id, spec: p.spec, qty: p.qty };
+  return { line_no: p.line_no, action: p.action, label: p.label ?? null, item_id: p.item_id, returns_item_id: p.returns_item_id, spec: p.spec, qty: p.qty };
 }

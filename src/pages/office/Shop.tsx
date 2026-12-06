@@ -82,7 +82,14 @@ export default function Shop() {
                 <h2>{s.label}: <span className="mono">{c.code}</span> · {c.name}</h2>
                 <span className="small muted">rev {c.revision}</span>
               </div>
-              {(c.component_parts ?? []).length === 0 && <div className="small muted" style={{ padding: 16 }}>{c.is_none ? 'None.' : 'No parts chart yet.'}</div>}
+              {c.base_item_id && (() => { const b = itemById(c.base_item_id); return (
+                <div className="pick-row" style={{ padding: '10px 16px' }}>
+                  <span className="pill dark-pill" style={{ minWidth: 64, textAlign: 'center' }}>Base</span>
+                  {b && <ItemThumb item={b} size={40} />}
+                  <div className="grow"><div style={{ fontWeight: 700 }}>{b?.name ?? 'Archived item'}{Number(c.base_qty) !== 1 ? ` × ${c.base_qty}` : ''}</div><div className="small muted">{[b?.sku, 'pull from stock · prebuilt'].filter(Boolean).join(' · ')}</div></div>
+                </div>
+              ); })()}
+              {(c.component_parts ?? []).length === 0 && !c.base_item_id && <div className="small muted" style={{ padding: 16 }}>{c.is_none ? 'None.' : 'No parts chart yet.'}</div>}
               {(c.component_parts ?? []).map((p) => {
                 const it = p.item_id ? itemById(p.item_id) : undefined;
                 const back = p.returns_item_id ? itemById(p.returns_item_id) : undefined;
@@ -91,8 +98,8 @@ export default function Shop() {
                     <span className={`pill ${p.action === 'verify' ? 'grey' : p.action === 'remove' ? 'amber' : 'ok'}`} style={{ minWidth: 64, textAlign: 'center' }}>{ACTION_LABEL[p.action]}</span>
                     {it && <ItemThumb item={it} size={40} />}
                     <div className="grow">
-                      <div style={{ fontWeight: 600 }}>{it?.name ?? p.spec ?? '—'}{p.qty !== 1 ? ` × ${p.qty}` : ''}</div>
-                      <div className="small muted">{[it?.sku, p.spec, back ? `${back.name} back to stock` : null].filter(Boolean).join(' · ')}</div>
+                      <div style={{ fontWeight: 600 }}>{p.action === 'verify' ? (p.label || p.spec || '—') : (it?.name ?? '—')}{p.qty !== 1 ? ` × ${p.qty}` : ''}</div>
+                      <div className="small muted">{[it?.sku, p.action === 'verify' ? (p.label ? p.spec : 'check only') : p.spec, back ? `${back.name} back to stock` : null].filter(Boolean).join(' · ')}</div>
                     </div>
                   </div>
                 );
