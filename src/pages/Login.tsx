@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 import { ErrorMsg } from '../components/ui';
 
-/** Sign in only. Accounts are created by the inventory manager in Settings.
+/** Sign in only. Accounts are created by the warehouse manager in Settings.
  *  The one exception: if no owner exists yet, the first person sets up the owner account. */
 export default function Login() {
   const [hasOwner, setHasOwner] = useState<boolean | null>(null);
@@ -45,7 +45,7 @@ export default function Login() {
           <div className="small" style={{ color: '#9fd4cf', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Integrity Water Treatment</div>
           <h1 style={{ fontSize: 30, marginTop: 6 }}>{setup ? 'Set up the owner account' : 'Sign in'}</h1>
           <div style={{ color: '#c9d1cc', marginTop: 6 }}>
-            {setup ? 'First-time setup. You can add everyone else from Settings.' : 'Your account is created by the inventory manager.'}
+            {setup ? 'First-time setup. You can add everyone else from Settings.' : 'Your account is created by the warehouse manager.'}
           </div>
         </div>
         {setup && (
@@ -64,7 +64,7 @@ export default function Login() {
         </div>
         <ErrorMsg error={error} />
         <button className="btn primary block" disabled={busy || hasOwner === null}>{busy ? 'Working…' : setup ? 'Create owner account' : 'Sign in'}</button>
-        {!setup && <div className="small" style={{ color: '#c9d1cc' }}>Forgot your password? Ask the inventory manager to reset it.</div>}
+        {!setup && <div className="small" style={{ color: '#c9d1cc' }}>Forgot your password? Ask the warehouse manager to reset it.</div>}
       </form>
     </div>
   );

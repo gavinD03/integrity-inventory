@@ -8,8 +8,9 @@ import { ErrorMsg, Sheet, Stepper } from '../../components/ui';
 import ChangePassword from '../../components/ChangePassword';
 import Scanner from '../../components/Scanner';
 import TechPicker, { ItemThumb } from '../../components/TechPicker';
+import { ICONS } from '../../lib/apps';
 
-type SheetKind = null | 'load' | 'transfer' | 'return' | 'count' | 'done';
+type SheetKind = null | 'load' | 'transfer' | 'return' | 'count' | 'done' | 'search';
 
 export default function TechHome() {
   const d = useData();
@@ -28,6 +29,8 @@ export default function TechHome() {
   const [recent, setRecent] = useState<Ticket[]>([]);
   const [audit, setAudit] = useState<Audit | null>(null);
   const [counts, setCounts] = useState<Record<string, number | null>>({});
+  const [lookFor, setLookFor] = useState('');
+  const [lookScan, setLookScan] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const [scan, setScan] = useState(false);
   const [order, setOrder] = useState<string[]>([]); // picked items, in the order they were added
@@ -122,7 +125,7 @@ export default function TechHome() {
         if (c == null) continue;
         must(await supabase.rpc('save_count', { p_audit: audit.id, p_item: item_id, p_location: truckId, p_counted: c }));
       }
-      setDone({ code: `Audit #${audit.number}`, note: `Truck count submitted. The inventory manager reviews any differences.` });
+      setDone({ code: `Audit #${audit.number}`, note: `Truck count submitted. The warehouse manager reviews any differences.` });
       setSheet('done');
       setCounts({});
     } catch (e) {
@@ -137,7 +140,7 @@ export default function TechHome() {
       <div className="tech">
         <div className="tech-head"><div style={{ fontSize: 24, fontWeight: 700 }}>No truck assigned</div></div>
         <div className="tech-body">
-          <p>Ask the inventory manager to assign you to a truck. Then refresh this page.</p>
+          <p>Ask the warehouse manager to assign you to a truck. Then refresh this page.</p>
           <button className="btn" onClick={() => supabase.auth.signOut()}>Sign out</button>
         </div>
       </div>
@@ -190,6 +193,19 @@ export default function TechHome() {
           </div>
         )}
 
+        <div className="tech-apps">
+          {([
+            ['Load truck', 'truck', () => open('load')],
+            ['Return to warehouse', 'upload', () => open('return')],
+            ['Truck to truck', 'swap', () => open('transfer')],
+            ['Close a job', 'done', null],
+            ['Search inventory', 'search', () => { setLookFor(''); open('search'); }],
+          ] as [string, keyof typeof ICONS, (() => void) | null][]).map(([label, icon, act]) => act
+            ? <button key={label} type="button" className="hs-app" onClick={act}><span className="hs-tile tech-tile"><span className="hs-glyph">{ICONS[icon]}</span></span><span className="hs-label">{label}</span></button>
+            : <Link key={label} className="hs-app" to={isManager ? `/job?truck=${truckId}` : '/job'}><span className="hs-tile tech-tile"><span className="hs-glyph">{ICONS[icon]}</span></span><span className="hs-label">{label}</span></Link>)}
+        </div>
+
+        <h2 style={{ margin: '8px 2px 0', fontSize: 16 }}>On my truck</h2>
         {onTruck.length === 0 && <div className="muted" style={{ padding: 8 }}>Nothing on this truck yet. Tap Load truck.</div>}
         {onTruck.map((i) => {
           const q = qty(i.id, truckId);
@@ -220,14 +236,6 @@ export default function TechHome() {
         )}
       </div>
 
-      <div className="tech-foot">
-        <button className="btn primary block" onClick={() => open('load')}>Load truck</button>
-        <div className="grid2" style={{ gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          <button className="btn" onClick={() => open('transfer')}>Transfer to truck</button>
-          <Link className="btn" to={isManager ? `/job?truck=${truckId}` : '/job'}>Close a job</Link>
-          <button className="btn" onClick={() => open('return')} style={{ gridColumn: '1 / -1' }}>Return to warehouse</button>
-        </div>
-      </div>
 
       {(sheet === 'load' || sheet === 'transfer' || sheet === 'return') && (
         <Sheet
@@ -276,6 +284,40 @@ export default function TechHome() {
               </div>
             );
           })}
+        </Sheet>
+      )}
+
+      {sheet === 'search' && (
+        <Sheet title="Search inventory" sub={`Warehouse and ${truck.name}`} onClose={close}>
+          <div className="row" style={{ flexWrap: 'nowrap', padding: '6px 0' }}>
+            <input className="inp" type="search" autoFocus placeholder="Search SKU or name" aria-label="Search inventory" value={lookFor} onChange={(e) => setLookFor(e.target.value)} />
+            <button type="button" className="btn primary" onClick={() => setLookScan(true)}>Scan</button>
+          </div>
+          {(() => {
+            const q = lookFor.trim().toLowerCase();
+            const list = items
+              .filter((i) => !q || `${i.sku ?? ''} ${i.name} ${i.category ?? ''}`.toLowerCase().includes(q))
+              .slice(0, q ? 60 : 40);
+            if (!list.length) return <div className="small muted" style={{ padding: 8 }}>No items match “{lookFor}”.</div>;
+            return list.map((i) => {
+              const wh = qty(i.id, warehouse?.id);
+              const mine = qty(i.id, truckId);
+              return (
+                <div key={i.id} className="pick-row">
+                  <ItemThumb item={i} size={44} />
+                  <div className="grow">
+                    <div style={{ fontWeight: 600 }}>{i.name}</div>
+                    <div className="small muted">{[i.sku, i.category].filter(Boolean).join(' · ')}</div>
+                  </div>
+                  <div style={{ textAlign: 'right', minWidth: 92 }}>
+                    <div className="small"><span className="muted">Warehouse </span><b className="mono">{wh}</b></div>
+                    <div className="small"><span className="muted">My truck </span><b className="mono">{mine}</b></div>
+                  </div>
+                </div>
+              );
+            });
+          })()}
+          {lookScan && <Scanner title="Scan to look up" onItem={(r) => { setLookFor(r.item.sku ?? r.item.name); setLookScan(false); return r.item.name; }} onClose={() => setLookScan(false)} />}
         </Sheet>
       )}
 

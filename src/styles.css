@@ -232,3 +232,9 @@ html, body { overflow-x: hidden; }
   .hs-mini .hs-glyph { width: 10px; height: 10px; }
   .hs-label { font-size: 12px; }
 }
+
+/* Tech view action icons */
+.tech-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 18px 8px; justify-items: center; padding: 10px 0 14px; }
+.tech-apps .hs-app { background: none; border: 0; font: inherit; cursor: pointer; width: 84px; padding: 0; }
+.tech-tile { background: linear-gradient(160deg, #f2a33a, #d9731b); width: 64px; height: 64px; border-radius: 16px; }
+.tech-tile .hs-glyph { width: 32px; height: 32px; }

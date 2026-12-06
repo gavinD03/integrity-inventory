@@ -22,6 +22,7 @@ import Orders from './pages/office/Orders';
 import OrderEdit from './pages/office/OrderEdit';
 import PullList from './pages/office/PullList';
 import Shop from './pages/office/Shop';
+import Lookbook from './pages/office/Lookbook';
 import { FolderScreen, HomeScreen } from './pages/Home';
 
 export default function App() {
@@ -71,6 +72,7 @@ export default function App() {
             <Route path="/orders" element={<Orders />} />
             <Route path="/orders/new" element={<OrderEdit />} />
             <Route path="/orders/:id" element={<OrderEdit />} />
+            <Route path="/lookbook" element={<Lookbook />} />
             {me.role !== 'sales' && <Route path="/pull" element={<PullList />} />}
             {me.role === 'shop' && <Route path="/shop" element={<Shop />} />}
           </Route>
@@ -93,6 +95,7 @@ export default function App() {
           <Route path="/pull" element={<PullList />} />
           <Route path="/shop" element={<Shop />} />
           <Route path="/build-book" element={<BuildBook />} />
+          <Route path="/lookbook" element={<Lookbook />} />
           <Route path="/items/new" element={<ItemEdit />} />
           <Route path="/items/:id" element={<ItemEdit />} />
           <Route path="/bulk" element={<BulkBuy />} />

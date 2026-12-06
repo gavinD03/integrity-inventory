@@ -98,7 +98,7 @@ export default function BuildBook() {
       <div className="page-head">
         <div>
           <h1>Build book</h1>
-          <p className="muted" style={{ margin: '6px 0 0' }}>One component per laminated page. Add and swap lines take parts from stock when a job is built; swap and remove lines put parts back.</p>
+          <p className="muted" style={{ margin: '6px 0 0' }}>Edit the laminated pages here; sales sees them read-only in the Lookbook. Add and swap lines take parts from stock when a job is built; swap and remove lines put parts back.</p>
         </div>
         <div className="row">
           {SECTIONS.map((s) => <button key={s.key} className="btn" onClick={() => { setSelId(null); setDraft(blank(s.key)); setConf(new Set()); setMsg(null); setError(null); }}>+ {s.label}</button>)}

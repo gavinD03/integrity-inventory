@@ -73,7 +73,7 @@ export default function Shop() {
             <div>{found.order.customer_name} · {found.order.address}</div>
             <div className="small muted">Install {new Date(`${found.order.requested_install_date}T12:00:00`).toLocaleDateString()}</div>
             {job.notes && <div className="note small"><b>Job note:</b> {job.notes}</div>}
-            {built && <div className="err">Already posted on {new Date(built.built_at).toLocaleString()} ({built.mode === 'build_now' ? 'built' : 'already built'}). Ask the inventory manager to undo it if that was wrong.</div>}
+            {built && <div className="err">Already posted on {new Date(built.built_at).toLocaleString()} ({built.mode === 'build_now' ? 'built' : 'already built'}). Ask the warehouse manager to undo it if that was wrong.</div>}
           </div>
 
           {comps.map(({ s, c }) => c && (

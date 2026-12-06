@@ -52,5 +52,5 @@ export function parseCsvLine(line: string): string[] {
 }
 
 export const ROLE_LABEL: Record<string, string> = {
-  tech: 'Tech', manager: 'Inventory manager', owner: 'Owner', sales: 'Sales', dispatch: 'Dispatch', shop: 'Shop',
+  tech: 'Tech', manager: 'Warehouse manager', owner: 'Owner', sales: 'Sales', dispatch: 'Dispatch', shop: 'Shop',
 };

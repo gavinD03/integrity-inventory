@@ -23,6 +23,9 @@ export const ICONS = {
   gear: <I><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" /></I>,
   tag: <I><path d="M3 12V4h8l9.5 9.5a1.5 1.5 0 0 1 0 2L15 21a1.5 1.5 0 0 1-2 0z" /><circle cx="7.5" cy="8" r="1.4" /></I>,
   stack: <I><path d="m12 3 9 4.5-9 4.5-9-4.5z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" /></I>,
+  upload: <I><path d="M12 15V4m0 0-4 4m4-4 4 4" /><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" /></I>,
+  swap: <I><path d="M4 8h13l-3-3M20 16H7l3 3" /></I>,
+  search: <I><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 5 5" /></I>,
   grid: <I><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></I>,
 };
 
@@ -33,7 +36,7 @@ const M: Role[] = ['manager', 'owner'];
 
 export const FOLDERS: FolderDef[] = [
   {
-    id: 'inventory', label: 'Inventory', color: 'linear-gradient(160deg, #2f9e7a, #0f6b52)',
+    id: 'inventory', label: 'Warehouse manager', color: 'linear-gradient(160deg, #2f9e7a, #0f6b52)',
     apps: [
       { id: 'stock', label: 'Stock', to: '/inventory', icon: 'box', roles: M },
       { id: 'reorder', label: 'Reorder', to: '/inventory?tab=reorder', icon: 'cart', roles: M },
@@ -41,6 +44,8 @@ export const FOLDERS: FolderDef[] = [
       { id: 'tickets', label: 'Tickets', to: '/tickets', icon: 'ticket', roles: M },
       { id: 'audits', label: 'Audits', to: '/audits', icon: 'audit', roles: M },
       { id: 'additem', label: 'Add item', to: '/items/new', icon: 'plus', roles: M },
+      { id: 'pull', label: 'Pull list', to: '/pull', icon: 'pull', roles: ['dispatch', 'shop', ...M] },
+      { id: 'shop', label: 'Shop builds', to: '/shop', icon: 'wrench', roles: ['shop', ...M] },
     ],
   },
   {
@@ -48,9 +53,7 @@ export const FOLDERS: FolderDef[] = [
     apps: [
       { id: 'orders', label: 'Orders', to: '/orders', icon: 'orders', roles: ['sales', 'dispatch', 'shop', ...M] },
       { id: 'neworder', label: 'New order', to: '/orders/new', icon: 'newOrder', roles: ['sales', 'dispatch', ...M] },
-      { id: 'pull', label: 'Pull list', to: '/pull', icon: 'pull', roles: ['dispatch', 'shop', ...M] },
-      { id: 'shop', label: 'Shop builds', to: '/shop', icon: 'wrench', roles: ['shop', ...M] },
-      { id: 'buildbook', label: 'Build book', to: '/build-book', icon: 'book', roles: M },
+      { id: 'lookbook', label: 'Lookbook', to: '/lookbook', icon: 'book', roles: ['sales', 'dispatch', 'shop', ...M] },
     ],
   },
   {
@@ -67,6 +70,7 @@ export const FOLDERS: FolderDef[] = [
       { id: 'company', label: 'Company settings', to: '/settings', icon: 'gear', roles: M },
       { id: 'quotes', label: 'Quotes', to: '/quotes', icon: 'tag', roles: M },
       { id: 'bulk', label: 'Bulk buy', to: '/bulk', icon: 'stack', roles: M },
+      { id: 'buildbook', label: 'Build book', to: '/build-book', icon: 'book', roles: M },
     ],
   },
 ];
