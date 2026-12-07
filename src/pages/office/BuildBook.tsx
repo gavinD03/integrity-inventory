@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useData } from '../../lib/data';
+import { useEffect, useState } from 'react';
 import { must, supabase } from '../../lib/supabase';
 import { ACTION_LABEL, conflictBetween, useBuildBook } from '../../lib/build';
 import { SECTIONS, type BuildComponent, type ComponentPart, type PartAction, type Section } from '../../lib/types';
 import { ErrorMsg } from '../../components/ui';
 import SystemEditor, { blankSystem } from '../../components/SystemEditor';
+import ItemChooser from '../../components/ItemChooser';
 import type { BuildSystem } from '../../lib/types';
 
 const nextRev = (r: string) => (/^[A-Y]$/.test(r) ? String.fromCharCode(r.charCodeAt(0) + 1) : /^\d+$/.test(r) ? String(Number(r) + 1) : `${r}+`);
@@ -12,7 +12,6 @@ const blank = (section: Section): BuildComponent => ({ id: '', code: '', section
 
 /** The laminated build pages as data: one component per page, with its parts chart. */
 export default function BuildBook() {
-  const { items, itemById } = useData();
   const book = useBuildBook();
   const [selId, setSelId] = useState<string | null>(null);
   const [sys, setSys] = useState<BuildSystem | null>(null);
@@ -34,8 +33,6 @@ export default function BuildBook() {
     }
   }, [selId, book.components, book.conflicts]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sortedItems = useMemo(() => [...items].sort((a, b) => (a.sku ?? a.name).localeCompare(b.sku ?? b.name)), [items]);
-  const itemLabel = (id: string | null) => { const i = id ? itemById(id) : null; return i ? `${i.sku ?? ''} ${i.name}`.trim() : '—'; };
 
   const shown = book.components.filter((c) => !search || `${c.code} ${c.name}`.toLowerCase().includes(search.toLowerCase()));
 
@@ -181,10 +178,7 @@ export default function BuildBook() {
                 <h2>Built on</h2>
                 <p className="small muted" style={{ margin: 0 }}>The prebuilt unit this starts from, e.g. a complete WS1 valve. It comes out of stock as one item; the parts already inside it are only verified, never counted.</p>
                 <div className="row" style={{ flexWrap: 'nowrap' }}>
-                  <select aria-label="Base unit" value={draft.base_item_id ?? ''} onChange={(e) => setDraft({ ...draft, base_item_id: e.target.value || null })}>
-                    <option value="">No base (parts only)</option>
-                    {sortedItems.map((i) => <option key={i.id} value={i.id}>{i.sku ? `${i.sku} · ` : ''}{i.name}</option>)}
-                  </select>
+                  <div style={{ flex: 1, minWidth: 0 }}><ItemChooser title="Built on (base unit)" value={draft.base_item_id ?? null} onChange={(id) => setDraft({ ...draft, base_item_id: id })} placeholder="No base (parts only). Search stock…" /></div>
                   {draft.base_item_id && <input aria-label="Base quantity" type="number" min={1} step="any" value={draft.base_qty ?? 1} onChange={(e) => setDraft({ ...draft, base_qty: Number(e.target.value) })} style={{ maxWidth: 80, textAlign: 'right' }} />}
                 </div>
               </div>
@@ -196,9 +190,9 @@ export default function BuildBook() {
                 </div>
                 <div className="tbl">
                   <table>
-                    <thead><tr><th style={{ width: 40 }}>#</th><th style={{ width: 110 }}>Action</th><th>Part</th><th>Goes back to stock</th><th style={{ width: 120 }}>Spec</th><th style={{ width: 80 }} className="num">Qty</th><th style={{ width: 110 }}></th></tr></thead>
+                    <thead><tr><th style={{ width: 40 }}>#</th><th style={{ width: 110 }}>Action</th><th>Part</th><th style={{ width: 150 }}>Spec</th><th style={{ width: 72 }} className="num">Qty</th><th style={{ width: 110 }}></th></tr></thead>
                     <tbody>
-                      {(draft.component_parts ?? []).length === 0 && <tr><td colSpan={7} className="muted" style={{ padding: 16 }}>No lines yet.</td></tr>}
+                      {(draft.component_parts ?? []).length === 0 && <tr><td colSpan={6} className="muted" style={{ padding: 16 }}>No lines yet.</td></tr>}
                       {(draft.component_parts ?? []).map((p, idx) => (
                         <tr key={idx}>
                           <td className="mono">{idx + 1}</td>
@@ -209,24 +203,21 @@ export default function BuildBook() {
                           </td>
                           <td>
                             {p.action === 'verify' ? (
-                              <input aria-label={`Line ${idx + 1} what to verify`} value={p.label ?? ''} onChange={(e) => setPart(idx, { label: e.target.value })} placeholder="What to check, e.g. Injector (inside the valve)" />
+                              <input aria-label={`Line ${idx + 1} what to verify`} value={p.label ?? ''} onChange={(e) => setPart(idx, { label: e.target.value })} placeholder="What to check, e.g. Injector" style={{ width: '100%', minWidth: 0 }} />
                             ) : (
-                              <select aria-label={`Line ${idx + 1} part`} value={p.item_id ?? ''} onChange={(e) => setPart(idx, { item_id: e.target.value || null })}>
-                                <option value="">Pick a part from stock…</option>
-                                {sortedItems.map((i) => <option key={i.id} value={i.id}>{i.sku ? `${i.sku} · ` : ''}{i.name}</option>)}
-                              </select>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <ItemChooser title={`Line ${idx + 1} part`} value={p.item_id} onChange={(id) => setPart(idx, { item_id: id })} placeholder={p.action === 'remove' ? 'Part that goes back to stock…' : 'Search stock…'} />
+                                {p.action === 'swap' && (
+                                  <>
+                                    <span className="small muted">Takes out and puts back on the shelf:</span>
+                                    <ItemChooser title={`Line ${idx + 1}: part that goes back to stock`} value={p.returns_item_id} onChange={(id) => setPart(idx, { returns_item_id: id })} placeholder="Search stock…" />
+                                  </>
+                                )}
+                              </div>
                             )}
                           </td>
-                          <td>
-                            {p.action === 'swap' ? (
-                              <select aria-label={`Line ${idx + 1} part returned`} value={p.returns_item_id ?? ''} onChange={(e) => setPart(idx, { returns_item_id: e.target.value || null })}>
-                                <option value="">Pick the part removed…</option>
-                                {sortedItems.map((i) => <option key={i.id} value={i.id}>{i.sku ? `${i.sku} · ` : ''}{i.name}</option>)}
-                              </select>
-                            ) : <span className="small muted">{p.action === 'remove' ? `${itemLabel(p.item_id)} goes back` : '—'}</span>}
-                          </td>
-                          <td><input aria-label={`Line ${idx + 1} spec`} value={p.spec ?? ''} onChange={(e) => setPart(idx, { spec: e.target.value })} placeholder="optional" /></td>
-                          <td><input aria-label={`Line ${idx + 1} quantity`} type="number" min={0} step="any" value={p.qty} onChange={(e) => setPart(idx, { qty: Number(e.target.value) })} style={{ textAlign: 'right' }} /></td>
+                          <td><input aria-label={`Line ${idx + 1} spec`} value={p.spec ?? ''} onChange={(e) => setPart(idx, { spec: e.target.value })} placeholder="optional" style={{ width: '100%', minWidth: 0 }} /></td>
+                          <td><input aria-label={`Line ${idx + 1} quantity`} type="number" min={0} step="any" value={p.qty} onChange={(e) => setPart(idx, { qty: Number(e.target.value) })} style={{ textAlign: 'right', width: 64 }} /></td>
                           <td className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
                             <button className="btn sm" aria-label="Move up" disabled={idx === 0} onClick={() => movePart(idx, -1)}>↑</button>
                             <button className="btn sm" aria-label="Move down" disabled={idx === (draft.component_parts?.length ?? 0) - 1} onClick={() => movePart(idx, 1)}>↓</button>
