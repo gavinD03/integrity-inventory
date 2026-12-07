@@ -13,7 +13,8 @@ export default function LabelPrint({ items, onClose }: { items: Item[]; onClose:
   const printable = items.filter((i) => i.sku);
   const noSku = items.filter((i) => !i.sku);
   const [qty, setQty] = useState<Record<string, number>>(() => Object.fromEntries(printable.map((i) => [i.id, 1])));
-  const [format, setFormat] = useState<LabelFormat>('avery5160');
+  const [format, setFormatRaw] = useState<LabelFormat>(() => { try { return localStorage.getItem('iwt-label-format') === 'avery5160' ? 'avery5160' : 'thermal2x1'; } catch { return 'thermal2x1'; } });
+  const setFormat = (f: LabelFormat) => { setFormatRaw(f); try { localStorage.setItem('iwt-label-format', f); } catch { /* storage blocked */ } };
   const [skip, setSkip] = useState(0);
   const [dpi, setDpi] = useState<number>(() => { try { return Number(localStorage.getItem('iwt-label-dpi')) || 203; } catch { return 203; } });
   const pickDpi = (v: number) => { setDpi(v); try { localStorage.setItem('iwt-label-dpi', String(v)); } catch { /* storage blocked */ } };

@@ -70,7 +70,7 @@ export const FOLDERS: FolderDef[] = [
     id: 'print', label: 'Print', color: 'linear-gradient(160deg, #6b6f76, #2b2e33)',
     apps: [
       { id: 'print-logs', label: 'Maintenance logs', to: '/print/logs', icon: 'log', roles: M },
-      { id: 'print-barcodes', label: 'Barcode labels', to: '/print/barcodes', icon: 'barcode', roles: M },
+      { id: 'print-barcodes', label: 'Print barcodes', to: '/print/barcodes', icon: 'barcode', roles: M },
       { id: 'print-jobs', label: 'Job labels', to: '/print/jobs', icon: 'printer', roles: ['dispatch', ...M] },
       { id: 'print-tickets', label: 'Tickets', to: '/print/tickets', icon: 'ticket', roles: M },
       { id: 'print-pull', label: 'Pull list', to: '/pull', icon: 'pull', roles: ['dispatch', 'shop', ...M] },

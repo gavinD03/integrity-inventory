@@ -10,6 +10,7 @@ import type { Item } from '../../lib/types';
 import { ErrorMsg, Stepper } from '../../components/ui';
 import ItemImport from '../../components/ItemImport';
 import LabelPrint from '../../components/LabelPrint';
+import BarcodePicker from '../../components/BarcodePicker';
 import Scanner from '../../components/Scanner';
 import { ItemThumb } from '../../components/TechPicker';
 
@@ -152,12 +153,13 @@ export default function Dashboard() {
 
 // ---------------- Inventory: every item, complete or not ----------------
 function StockTab({ rows }: { rows: Row[] }) {
-  const { items } = useData();
   const nav = useNavigate();
   const [search, setSearch] = useState('');
   const [where, setWhere] = useState<'all' | 'instock' | 'out'>('all');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [labels, setLabels] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [toPrint, setToPrint] = useState<Item[]>([]);
   const visible = rows.filter((r) => {
     if (search && !`${r.item.name} ${r.item.sku ?? ''} ${r.item.category ?? ''}`.toLowerCase().includes(search.toLowerCase())) return false;
     if (where === 'instock') return r.wh + r.onTrucks > 0;
@@ -181,7 +183,7 @@ function StockTab({ rows }: { rows: Row[] }) {
               <button key={k} className="chip" aria-pressed={where === k} onClick={() => setWhere(k)}>{l}</button>
             ))}
           </div>
-          <button className="btn sm" disabled={picked.size === 0} onClick={() => setLabels(true)}>Print labels{picked.size ? ` (${picked.size})` : ''}</button>
+          <button className="btn sm" onClick={() => setChoosing(true)}>Print barcodes{picked.size ? ` (${picked.size})` : ''}</button>
           <input className="inp" type="search" placeholder="Search SKU or name" aria-label="Search items" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 240, marginLeft: 'auto' }} />
         </div>
         <div className="tbl">
@@ -220,7 +222,8 @@ function StockTab({ rows }: { rows: Row[] }) {
           </table>
         </div>
       </div>
-      {labels && <LabelPrint items={items.filter((i) => picked.has(i.id))} onClose={() => { setLabels(false); setPicked(new Set()); }} />}
+      {choosing && <BarcodePicker initial={picked} onClose={() => setChoosing(false)} onNext={(sel) => { setToPrint(sel); setChoosing(false); setLabels(true); }} />}
+      {labels && <LabelPrint items={toPrint} onClose={() => { setLabels(false); setPicked(new Set()); }} />}
     </>
   );
 }
