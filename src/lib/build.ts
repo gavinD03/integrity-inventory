@@ -140,6 +140,27 @@ export interface JobLabel {
   codes: string;       // "H1-10 · T-1054-A · F-PLAT · B6"
   pages?: string[];    // "H1-10 · Standard softener head" (4×6 only)
   flags: string[];     // DIG, PAD 3x3, WALL brick 1.5", SEE NOTE
+  /** Parts to pull for this job (4×6 only): name, SKU (barcode) and quantity. */
+  parts?: { name: string; sku: string | null; qty: number }[];
+  /** Order and job notes, printed in full on the 4×6. */
+  notes?: string[];
+}
+
+/**
+ * What to pull from the warehouse for one job, same rules as a build: each page's prebuilt base unit,
+ * its add and swap lines, and the job's own items (slots, system items, other). Verify lines pull nothing.
+ */
+export function jobPullParts(j: Job, byId: Map<string, BuildComponent>, itemById: (id: string) => Item | undefined) {
+  const totals = new Map<string, number>();
+  const add = (id: string | null | undefined, q: number) => { if (id && q > 0) totals.set(id, (totals.get(id) ?? 0) + q); };
+  for (const jc of j.job_components ?? []) {
+    const c = byId.get(jc.component_id);
+    if (!c || c.is_none) continue;
+    add(c.base_item_id, Number(c.base_qty ?? 1));
+    for (const p of c.component_parts ?? []) if (p.action === 'add' || p.action === 'swap') add(p.item_id, Number(p.qty));
+  }
+  for (const x of j.job_items ?? []) add(x.item_id, Number(x.qty));
+  return [...totals].map(([id, qty]) => { const it = itemById(id); return { name: it?.name ?? 'Unknown item', sku: it?.sku ?? null, qty }; });
 }
 export type JobLabelSize = '4x6' | '2x1';
 
@@ -160,8 +181,58 @@ function bars(text: string, widthIn: number, dpi: number) {
   return `<svg class="bars" style="width:${((bits.length * dots) / dpi).toFixed(4)}in" viewBox="0 0 ${bits.length} 1" preserveAspectRatio="none" shape-rendering="crispEdges">${rects}</svg>`;
 }
 
+/** 4×6 job label: customer, date, and every part to pull with its barcode and quantity. Long lists run onto a second label. */
+function bigJobLabels(labels: JobLabel[], dpi: number): string {
+  const body = labels.map((l) => `<section class="job">
+    <div class="top"><span class="ord">${esc(l.order)}</span><span class="seq">Job ${esc(l.seqText)}</span></div>
+    <div class="cust">${esc(l.customer)}</div>
+    <div class="addr">${esc(l.address)}</div>
+    <div class="meta"><span><b>Install</b> ${esc(l.installDate)}</span><span><b>Tech</b> ${esc(l.tech || '—')}</span></div>
+    <div class="meta2"><b>${esc(l.jobType)}</b>${l.codes ? ` · <span class="mono">${esc(l.codes)}</span>` : ''}<span class="jc">${esc(l.barcode)}</span></div>
+    ${l.flags.filter((f) => f !== 'SEE NOTE').length ? `<div class="flags">${l.flags.filter((f) => f !== 'SEE NOTE').map((f) => `<span class="flag">${esc(f)}</span>`).join('')}</div>` : ''}
+    ${l.notes?.length ? `<div class="notes"><b>Notes:</b> ${l.notes.map(esc).join(' · ')}</div>` : ''}
+    <table class="parts">
+      <colgroup><col style="width:0.42in"><col><col style="width:1.9in"></colgroup>
+      <thead><tr><th colspan="3" class="ctx">${esc(l.order)} · Job ${esc(l.seqText)} · ${esc(l.customer)}</th></tr><tr><th class="q">Qty</th><th>Part</th><th class="bc">Barcode</th></tr></thead>
+      <tbody>${(l.parts ?? []).map((p) => {
+        let code = '';
+        if (p.sku) { try { code = bars(p.sku, 1.85, dpi); } catch { code = ''; } }
+        return `<tr><td class="q">${Number(p.qty.toFixed(2))}</td><td class="nm">${esc(p.name)}</td><td class="bc">${code}<div class="sku">${esc(p.sku ?? 'NO SKU')}</div></td></tr>`;
+      }).join('') || '<tr><td colspan="3" class="none">No parts picked for this job.</td></tr>'}</tbody>
+    </table>
+  </section>`).join('');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Job labels</title><style>
+    @page { size: 4in 6in; margin: 0.18in; }
+    html, body { margin: 0; padding: 0; }
+    body { -webkit-print-color-adjust: exact; print-color-adjust: exact; font: 9.5pt Helvetica, Arial, sans-serif; color: #000; }
+    .job { break-after: page; page-break-after: always; display: flex; flex-direction: column; gap: 0.05in; }
+    .job:last-child { break-after: auto; page-break-after: auto; }
+    .top { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 3px solid #000; padding-bottom: 0.03in; }
+    .ord { font-size: 22pt; font-weight: 800; } .seq { font-size: 13pt; font-weight: 700; }
+    .cust { font-size: 15pt; font-weight: 800; line-height: 1.1; } .addr { font-size: 11pt; line-height: 1.2; }
+    .meta { display: flex; justify-content: space-between; font-size: 10.5pt; border-top: 1.5px solid #000; border-bottom: 1.5px solid #000; padding: 0.03in 0; }
+    .meta2 { font-size: 9.5pt; display: flex; gap: 4px; flex-wrap: wrap; align-items: baseline; } .meta2 .jc { margin-left: auto; font: 700 9pt 'Courier New', monospace; }
+    .mono { font-family: 'Courier New', monospace; font-weight: 700; }
+    .flags { display: flex; flex-wrap: wrap; gap: 0.05in; } .flag { border: 2px solid #000; padding: 0 5px; font-weight: 800; font-size: 9.5pt; }
+    .notes { font-size: 9pt; border: 1.5px solid #000; padding: 0.03in 0.05in; }
+    table.parts { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 0.02in; }
+    .parts th.ctx { font-size: 7.5pt; font-weight: 700; border-bottom: 0; padding: 0 2px 1px; text-align: left; }
+    .parts th { text-align: left; font-size: 8.5pt; border-bottom: 2.5px solid #000; padding: 2px; }
+    .parts td { border-bottom: 1.5px solid #000; padding: 3px 2px; vertical-align: middle; }
+    .parts tr { break-inside: avoid; page-break-inside: avoid; }
+    .parts .q { width: 0.42in; text-align: right; font-size: 12pt; font-weight: 800; padding-right: 6px; }
+    .parts th.q { font-size: 8.5pt; }
+    .parts .nm { font-size: 9.5pt; font-weight: 700; line-height: 1.15; word-break: break-word; }
+    .parts .bc { width: 1.9in; text-align: center; } .parts th.bc { text-align: center; }
+    .bars { display: block; fill: #000; height: 0.34in; margin: 0 auto; }
+    .sku { font: 700 7.5pt 'Courier New', monospace; margin-top: 1px; word-break: break-all; }
+    .none { font-style: italic; text-align: center; }
+  </style></head><body>${body}</body></html>`;
+}
+
 export function jobLabelsDocument(labels: JobLabel[], size: JobLabelSize, dpi = 203): string {
-  const big = size === '4x6';
+  if (size === '4x6') return bigJobLabels(labels, dpi);
+  const big = false;
   const css = big
     ? `@page { size: 4in 6in; margin: 0; }
        .lbl { width: 4in; height: 6in; padding: 0.2in; gap: 0.08in; }
@@ -246,6 +317,8 @@ export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponen
       codes: [...(j.system_id && systemCode ? [systemCode(j.system_id)] : []), ...comps.map((c) => c.code), ...main.map((m) => m.sku ?? m.name)].filter(Boolean).join(' · '),
       flags,
       pages: comps.map(compLabel),
+      parts: jobPullParts(j, byId, itemById),
+      notes: [o.notes, j.notes, ...comps.filter((c) => c.notes).map((c) => `${c.code}: ${c.notes}`)].filter((n): n is string => !!n && !!n.trim()),
     };
   });
 }
