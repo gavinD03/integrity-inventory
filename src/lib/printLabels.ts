@@ -13,16 +13,23 @@ export interface LabelTemplate {
 const COMPANY = 'Integrity Water Treatment';
 const PHONE = '904-868-3609';
 
-const saltLog = (): string => {
-  const rows = Array.from({ length: 12 }, (_, i) => `<tr><td class="n">${i + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join('');
-  return `<h1>Monthly Salt<br>Maintenance Log</h1>
+/** A 12-row log: title, numbered rows, company line. cols = [header, width %] (the # column takes 6%). */
+const logLabel = (title: string, cols: [string, number][]): string => {
+  const rows = Array.from({ length: 12 }, (_, i) => `<tr><td class="n">${i + 1}</td>${cols.map(() => '<td></td>').join('')}</tr>`).join('');
+  return `<h1>${title}</h1>
   <table>
-    <colgroup><col style="width:6%"><col style="width:19%"><col style="width:15%"><col style="width:15%"><col style="width:15%"><col style="width:15%"><col style="width:15%"></colgroup>
-    <thead><tr><th>#</th><th>Date</th><th>Level before</th><th>Level after</th><th>Lbs added</th><th>Hardness level</th><th>Tech initials</th></tr></thead>
+    <colgroup><col style="width:6%">${cols.map(([, w]) => `<col style="width:${w}%">`).join('')}</colgroup>
+    <thead><tr><th>#</th>${cols.map(([h]) => `<th>${h}</th>`).join('')}</tr></thead>
     <tbody>${rows}</tbody>
   </table>
   <div class="co"><b>${COMPANY}</b><span>${PHONE}</span></div>`;
 };
+
+const saltLog = () => logLabel('Monthly Salt<br>Maintenance Log',
+  [['Date', 19], ['Level before', 15], ['Level after', 15], ['Lbs added', 15], ['Hardness level', 15], ['Tech initials', 15]]);
+
+const peroxideLog = () => logLabel('Monthly Peroxide<br>Maintenance Log',
+  [['Date', 24], ['Jug(s) added', 20], ['Smell', 28], ['Tech initials', 22]]);
 
 export const LABEL_TEMPLATES: LabelTemplate[] = [
   {
@@ -31,6 +38,13 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
     size: '4 × 6 in, portrait',
     description: '12 rows, one per visit. Goes on the brine tank.',
     body: saltLog,
+  },
+  {
+    id: 'peroxide-log',
+    name: 'Monthly peroxide maintenance log',
+    size: '4 × 6 in, portrait',
+    description: '12 rows, one per visit. Goes on the peroxide tank.',
+    body: peroxideLog,
   },
 ];
 
