@@ -14,7 +14,7 @@ const COMPANY = 'Integrity Water Treatment';
 const PHONE = '904-868-3609';
 
 /** A 12-row log: title, numbered rows, company line. cols = [header, width %] (the # column takes 6%). */
-const logLabel = (title: string, cols: [string, number][]): string => {
+const logLabel = (title: string, cols: [string, number][], legend?: string, note?: string): string => {
   const rows = Array.from({ length: 12 }, (_, i) => `<tr><td class="n">${i + 1}</td>${cols.map(() => '<td></td>').join('')}</tr>`).join('');
   return `<h1>${title}</h1>
   <table>
@@ -22,6 +22,8 @@ const logLabel = (title: string, cols: [string, number][]): string => {
     <thead><tr><th>#</th>${cols.map(([h]) => `<th>${h}</th>`).join('')}</tr></thead>
     <tbody>${rows}</tbody>
   </table>
+  ${legend ? `<div class="legend">${legend}</div>` : ''}
+  ${note ? `<div class="note">${note}</div>` : ''}
   <div class="co"><b>${COMPANY}</b><span>${PHONE}</span></div>`;
 };
 
@@ -29,7 +31,9 @@ const saltLog = () => logLabel('Monthly Salt<br>Maintenance Log',
   [['Date', 19], ['Level before', 15], ['Level after', 15], ['Lbs added', 15], ['Hardness level', 15], ['Tech initials', 15]]);
 
 const peroxideLog = () => logLabel('Monthly Peroxide<br>Maintenance Log',
-  [['Date', 24], ['Jug(s) added', 20], ['Smell', 28], ['Tech initials', 22]]);
+  [['Date', 22], ['Jug(s) added', 17], ['Percentage', 19], ['Smell<br>(0–3)', 17], ['Tech initials', 19]],
+  '<b>Smell:</b> 0 = none &nbsp;·&nbsp; 1 = faint &nbsp;·&nbsp; 2 = noticeable &nbsp;·&nbsp; 3 = strong',
+  'Refill main jug every month');
 
 export const LABEL_TEMPLATES: LabelTemplate[] = [
   {
@@ -60,6 +64,8 @@ const CSS = `@page { size: 4in 6in; margin: 0; }
   th { padding: 3px 1px; font-size: 7.5pt; line-height: 1.15; font-weight: 700; text-align: center; vertical-align: middle; }
   td { height: 0.3in; }
   td.n { text-align: center; font-size: 8pt; font-weight: 700; }
+  .legend { font-size: 8.5pt; text-align: center; }
+  .note { font-size: 10pt; font-weight: 800; text-align: center; text-transform: uppercase; border: 2px solid #000; padding: 0.04in; }
   .co { display: flex; justify-content: space-between; align-items: baseline; border-top: 3px solid #000; padding-top: 0.06in; font-size: 10pt; }
   .co b { font-weight: 800; text-transform: uppercase; letter-spacing: 0.02em; } .co span { font-weight: 700; }`;
 
