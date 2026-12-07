@@ -63,6 +63,11 @@ export default function OrderEdit() {
   const techName = people.find((p) => p.id === order?.tech_id)?.full_name ?? '';
 
   const setJob = (idx: number, patch: Partial<Job>) => setJobs((js) => js.map((j, i) => (i === idx ? { ...j, ...patch } : j)));
+  // Treatment jobs choose a whole system or pick each page (custom). Saved jobs open in the mode they were saved in.
+  const [modes, setModes] = useState<Record<string, 'system' | 'custom'>>({});
+  const modeKey = (idx: number, j: Job) => j.id ?? `new-${idx}`;
+  const modeOf = (idx: number, j: Job) => modes[modeKey(idx, j)] ?? (j.system_id ? 'system' : (j.job_components?.length ? 'custom' : 'system'));
+  const setMode = (idx: number, m: 'system' | 'custom') => setModes((cur) => ({ ...cur, [modeKey(idx, jobs[idx])]: m }));
   // Picking a system fills head/tank/finish/brine and its other items; everything stays editable.
   const applySystem = (idx: number, systemId: string) => setJobs((js) => js.map((j, i) => {
     if (i !== idx) return j;
@@ -89,6 +94,7 @@ export default function OrderEdit() {
     if (!head.customer_name.trim() || !head.address.trim() || !head.requested_install_date) { setError('Customer, address and install date are required.'); return; }
     for (const [i, j] of jobs.entries()) {
       if (j.wall_drill && (!j.wall_type || !j.wall_hole_size_in)) { setError(`Job ${i + 1}: wall drilling needs the wall type and hole size.`); return; }
+      if (j.job_type === 'treatment' && modeOf(i, j) === 'system' && !j.system_id) { setError(`Job ${i + 1}: pick a system, or switch to Custom.`); return; }
       if (j.job_type === 'treatment') {
         const ids = (j.job_components ?? []).map((c) => c.component_id);
         const bad = jobConflicts(ids, book.conflicts, byId);
@@ -208,22 +214,37 @@ export default function OrderEdit() {
 
                     {j.job_type === 'treatment' && (
                       <>
-                        <Field label="System" id={`j${idx}-sys`}>
-                          <select id={`j${idx}-sys`} value={j.system_id ?? ''} onChange={(e) => applySystem(idx, e.target.value)}>
-                            <option value="">Custom (pick each page below)</option>
-                            {book.systems.filter((x) => x.active || x.id === j.system_id).map((x) => <option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}
-                          </select>
-                        </Field>
-                        <div className="grid2">
-                          {SECTIONS.map((s) => (
-                            <Field key={s.key} label={s.label} id={`j${idx}-${s.key}`}>
-                              <select id={`j${idx}-${s.key}`} value={j.job_components?.find((c) => c.section === s.key)?.component_id ?? ''} onChange={(e) => pick(idx, s.key, e.target.value)}>
-                                <option value="">—</option>
-                                {compsFor(s.key).map((c: BuildComponent) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+                        <div className="chips" role="group" aria-label="System or custom">
+                          <button type="button" className="chip" aria-pressed={modeOf(idx, j) === 'system'} onClick={() => setMode(idx, 'system')}>System</button>
+                          <button type="button" className="chip" aria-pressed={modeOf(idx, j) === 'custom'} onClick={() => { setMode(idx, 'custom'); setJob(idx, { system_id: null }); }}>Custom (H / T / F / B)</button>
+                        </div>
+                        {modeOf(idx, j) === 'system' ? (
+                          <>
+                            <Field label="System" id={`j${idx}-sys`}>
+                              <select id={`j${idx}-sys`} value={j.system_id ?? ''} onChange={(e) => applySystem(idx, e.target.value)}>
+                                <option value="">Pick a system…</option>
+                                {book.systems.filter((x) => x.active || x.id === j.system_id).map((x) => <option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}
                               </select>
                             </Field>
-                          ))}
-                        </div>
+                            {j.system_id && (
+                              <div className="chips">
+                                {SECTIONS.map((s) => { const c = byId.get(j.job_components?.find((k) => k.section === s.key)?.component_id ?? ''); return c ? <span key={s.key} className="pill grey">{`${s.label}: `}<span className="mono">{c.code}</span></span> : null; })}
+                              </div>
+                            )}
+                            {!book.systems.length && <div className="small muted">No systems yet. Build them in Settings → Build book, or use Custom.</div>}
+                          </>
+                        ) : (
+                          <div className="grid2">
+                            {SECTIONS.map((s) => (
+                              <Field key={s.key} label={s.label} id={`j${idx}-${s.key}`}>
+                                <select id={`j${idx}-${s.key}`} value={j.job_components?.find((c) => c.section === s.key)?.component_id ?? ''} onChange={(e) => pick(idx, s.key, e.target.value)}>
+                                  <option value="">—</option>
+                                  {compsFor(s.key).map((c: BuildComponent) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+                                </select>
+                              </Field>
+                            ))}
+                          </div>
+                        )}
                         {warn.length > 0 && <div className="err">{warn.join(' · ')}</div>}
                         <div className="grid2">
                           <Field label="Water source" id={`j${idx}-src`}>
