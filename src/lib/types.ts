@@ -15,6 +15,8 @@ export interface Profile {
   email: string | null;
   full_name: string | null;
   role: Role;
+  /** Roles held on top of the primary role (tech, sales, dispatch, shop). */
+  extra_roles: Role[];
   truck_id: string | null;
   active: boolean;
 }
@@ -308,4 +310,4 @@ export interface Build {
   reversed_at: string | null;
 }
 
-export interface Person { id: string; full_name: string; role: Role; truck_id: string | null }
+export interface Person { id: string; full_name: string; role: Role; roles: Role[]; truck_id: string | null }

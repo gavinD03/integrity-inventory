@@ -59,8 +59,8 @@ export const FOLDERS: FolderDef[] = [
   {
     id: 'tech', label: 'Tech', color: 'linear-gradient(160deg, #f2a33a, #d9731b)',
     apps: [
-      { id: 'truck', label: 'Truck view', to: '/truck', icon: 'truck', roles: M },
-      { id: 'closejob', label: 'Close a job', to: '/job', icon: 'done', roles: M },
+      { id: 'truck', label: 'Truck view', to: '/truck', icon: 'truck', roles: ['tech', ...M] },
+      { id: 'closejob', label: 'Close a job', to: '/job', icon: 'done', roles: ['tech', ...M] },
     ],
   },
   {
@@ -75,9 +75,9 @@ export const FOLDERS: FolderDef[] = [
   },
 ];
 
-/** Folders and apps this role can open (empty folders are hidden). */
-export function foldersFor(role: Role): FolderDef[] {
-  return FOLDERS.map((f) => ({ ...f, apps: f.apps.filter((a) => a.roles.includes(role)) })).filter((f) => f.apps.length);
+/** Folders and apps any of these roles can open (empty folders are hidden). */
+export function foldersFor(roles: Role[]): FolderDef[] {
+  return FOLDERS.map((f) => ({ ...f, apps: f.apps.filter((a) => a.roles.some((r) => roles.includes(r))) })).filter((f) => f.apps.length);
 }
 
 /** The app (and its folder) a path belongs to, for the top bar. */

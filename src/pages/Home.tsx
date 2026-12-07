@@ -24,8 +24,8 @@ function FolderIcon({ folder }: { folder: FolderDef }) {
 
 /** Home screen: one folder per area, like an iPhone home screen. */
 export function HomeScreen() {
-  const { me } = useData();
-  const folders = foldersFor(me.role);
+  const { me, roles } = useData();
+  const folders = foldersFor(roles);
   if (folders.length === 1) return <Navigate to={`/apps/${folders[0].id}`} replace />;
   const hour = new Date().getHours();
   return (
@@ -39,8 +39,8 @@ export function HomeScreen() {
 /** An opened folder: its apps as icons. */
 export function FolderScreen() {
   const { folder: id } = useParams();
-  const { me } = useData();
-  const folders = foldersFor(me.role);
+  const { roles } = useData();
+  const folders = foldersFor(roles);
   const folder = folders.find((f) => f.id === id);
   if (!folder) return <Navigate to="/" replace />;
   return (

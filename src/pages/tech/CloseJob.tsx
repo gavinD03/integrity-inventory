@@ -10,7 +10,7 @@ import type { Item } from '../../lib/types';
 interface Line { item_id: string; qty: number; serial: string }
 
 export default function CloseJob() {
-  const { me, isManager, items, kits, trucks, qty, itemById, refresh, locName } = useData();
+  const { me, isManager, techOnly, items, kits, trucks, qty, itemById, refresh, locName } = useData();
   const [params] = useSearchParams();
   const truckId = isManager ? params.get('truck') ?? trucks[0]?.id ?? null : me.truck_id;
   const [jobRef, setJobRef] = useState('');
@@ -59,7 +59,7 @@ export default function CloseJob() {
     }
   }
 
-  const back = isManager ? '/truck' : '/';
+  const back = techOnly ? '/' : '/truck';
 
   if (done) {
     return (

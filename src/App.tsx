@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
-import { DataProvider } from './lib/data';
-import type { Profile } from './lib/types';
+import { DataProvider, rolesOf } from './lib/data';
+import type { Profile, Role } from './lib/types';
 import Login from './pages/Login';
 import OfficeLayout from './components/OfficeLayout';
 import TechHome from './pages/tech/TechHome';
@@ -49,7 +49,11 @@ export default function App() {
   if (profileError) return <div className="center-msg">Couldn't load your account: {profileError}</div>;
   if (!me) return <div className="center-msg">Loading…</div>;
 
-  if (me.role === 'tech') {
+  const roles = rolesOf(me);
+  const manager = me.role === 'manager' || me.role === 'owner';
+  const has = (...r: Role[]) => roles.some((x) => r.includes(x));
+
+  if (!manager && roles.every((r) => r === 'tech')) {
     return (
       <DataProvider me={me}>
         <Routes>
@@ -61,8 +65,8 @@ export default function App() {
     );
   }
 
-  // Sales, dispatch and shop get only the build workflow.
-  if (me.role === 'sales' || me.role === 'dispatch' || me.role === 'shop') {
+  // Sales, dispatch and shop get the build workflow; a tech role on top adds the truck screens.
+  if (!manager) {
     return (
       <DataProvider me={me}>
         <Routes>
@@ -73,9 +77,11 @@ export default function App() {
             <Route path="/orders/new" element={<OrderEdit />} />
             <Route path="/orders/:id" element={<OrderEdit />} />
             <Route path="/lookbook" element={<Lookbook />} />
-            {me.role !== 'sales' && <Route path="/pull" element={<PullList />} />}
-            {me.role === 'shop' && <Route path="/shop" element={<Shop />} />}
+            {has('dispatch', 'shop') && <Route path="/pull" element={<PullList />} />}
+            {has('shop') && <Route path="/shop" element={<Shop />} />}
           </Route>
+          {has('tech') && <Route path="/truck" element={<TechHome />} />}
+          {has('tech') && <Route path="/job" element={<CloseJob />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </DataProvider>

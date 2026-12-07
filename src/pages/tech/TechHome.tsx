@@ -14,7 +14,7 @@ type SheetKind = null | 'load' | 'transfer' | 'return' | 'count' | 'done' | 'sea
 
 export default function TechHome() {
   const d = useData();
-  const { me, isManager, items, trucks, warehouse, qty, refresh, itemById, locName } = d;
+  const { me, isManager, techOnly, items, trucks, warehouse, qty, refresh, itemById, locName } = d;
   const [pickedTruck, setPickedTruck] = useState<string | null>(me.truck_id ?? trucks[0]?.id ?? null);
   const truckId = isManager ? pickedTruck : me.truck_id;
   const truck = trucks.find((t) => t.id === truckId);
@@ -152,7 +152,7 @@ export default function TechHome() {
       <div className="tech-head">
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div className="sub">Hi, {me.full_name}</div>
-          {isManager
+          {!techOnly
             ? <Link to="/" style={{ color: 'var(--on-dark-2)', fontSize: 14 }}>← Home</Link>
             : (
               <span className="row" style={{ gap: 14 }}>

@@ -30,21 +30,27 @@ export default function Settings() {
   async function updatePerson(p: Profile, patch: Partial<Profile>) {
     const next = { ...p, ...patch };
     await run(async () => {
-      must(await supabase.rpc('update_profile', { p_user: p.id, p_role: next.role, p_truck: next.truck_id, p_name: next.full_name }));
+      must(await supabase.rpc('update_profile', { p_user: p.id, p_role: next.role, p_truck: next.truck_id, p_name: next.full_name, p_extra_roles: (next.extra_roles ?? []).filter((r) => r !== next.role) }));
       await loadPeople();
     }, `Updated ${next.full_name}.`);
   }
 
   const roleOptions: Role[] = me.role === 'owner' ? ['tech', 'sales', 'dispatch', 'shop', 'manager', 'owner'] : ['tech', 'sales', 'dispatch', 'shop', 'manager'];
-  const [np, setNp] = useState({ full_name: '', email: '', password: '', role: 'tech' as Role, truck_id: '' });
+  const [np, setNp] = useState({ full_name: '', email: '', password: '', role: 'tech' as Role, truck_id: '', extra_roles: [] as Role[] });
   const [adding, setAdding] = useState(false);
 
   async function addPerson() {
     setAdding(true);
     await run(async () => {
-      await adminUsers({ action: 'create', ...np, truck_id: np.truck_id || null });
+      const { extra_roles, ...rest } = np;
+      await adminUsers({ action: 'create', ...rest, truck_id: rest.truck_id || null });
+      const extras = extra_roles.filter((r) => r !== rest.role);
+      if (extras.length) {
+        const { data } = await supabase.from('profiles').select('id').ilike('email', rest.email.trim()).single();
+        if (data) must(await supabase.rpc('update_profile', { p_user: data.id, p_role: rest.role, p_truck: rest.truck_id || null, p_name: rest.full_name, p_extra_roles: extras }));
+      }
       await loadPeople();
-      setNp({ full_name: '', email: '', password: '', role: 'tech', truck_id: '' });
+      setNp({ full_name: '', email: '', password: '', role: 'tech', truck_id: '', extra_roles: [] });
     }, `Added ${np.full_name}. Give them their email and temporary password.`);
     setAdding(false);
   }
@@ -70,6 +76,9 @@ export default function Settings() {
                 {roleOptions.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
               </select>
             </Field>
+            <Field label="Also" id="np-also" hint="Extra roles on top of the main one">
+              <ExtraRoles id="np-also" primary={np.role} value={np.extra_roles} onChange={(v) => setNp({ ...np, extra_roles: v })} />
+            </Field>
             <Field label="Truck" id="np-truck">
               <select id="np-truck" value={np.truck_id} onChange={(e) => setNp({ ...np, truck_id: e.target.value })}>
                 <option value="">No truck</option>
@@ -81,7 +90,7 @@ export default function Settings() {
         </div>
         <div className="tbl">
           <table>
-            <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Truck</th><th>Access</th></tr></thead>
+            <thead><tr><th>Name</th><th>Email</th><th>Main role</th><th>Also</th><th>Truck</th><th>Access</th></tr></thead>
             <tbody>
               {people.map((p) => {
                 const locked = p.role === 'owner' && me.role !== 'owner';
@@ -96,6 +105,10 @@ export default function Settings() {
                       <select className="inp" aria-label={`Role for ${p.full_name}`} value={p.role} disabled={locked} onChange={(e) => updatePerson(p, { role: e.target.value as Role })}>
                         {(locked ? ['owner' as Role] : roleOptions).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                       </select>
+                    </td>
+                    <td>
+                      <ExtraRoles id={`also-${p.id}`} primary={p.role} value={p.extra_roles ?? []} disabled={locked}
+                        onChange={(v) => updatePerson(p, { extra_roles: v })} />
                     </td>
                     <td>
                       <select className="inp" aria-label={`Truck for ${p.full_name}`} value={p.truck_id ?? ''} disabled={locked} onChange={(e) => updatePerson(p, { truck_id: e.target.value || null })}>
@@ -187,5 +200,22 @@ export default function Settings() {
           </section>
       </div>
     </main>
+  );
+}
+
+const EXTRA: Role[] = ['tech', 'sales', 'dispatch', 'shop'];
+
+/** Checkboxes for roles held on top of the main role. */
+function ExtraRoles({ id, primary, value, onChange, disabled }: { id: string; primary: Role; value: Role[]; onChange: (v: Role[]) => void; disabled?: boolean }) {
+  return (
+    <div id={id} className="row" role="group" aria-label="Extra roles" style={{ gap: 10, flexWrap: 'wrap' }}>
+      {EXTRA.filter((r) => r !== primary).map((r) => (
+        <label key={r} className="small" style={{ display: 'inline-flex', gap: 4, alignItems: 'center', whiteSpace: 'nowrap' }}>
+          <input type="checkbox" disabled={disabled} checked={value.includes(r)}
+            onChange={(e) => onChange(e.target.checked ? [...value, r] : value.filter((x) => x !== r))} />
+          {ROLE_LABEL[r]}
+        </label>
+      ))}
+    </div>
   );
 }

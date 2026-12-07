@@ -9,7 +9,7 @@ import { ErrorMsg } from '../../components/ui';
 type Row = Order & { jobs: { id: string; builds: { reversed_at: string | null }[] }[] };
 
 export default function Orders() {
-  const { me } = useData();
+  const { hasRole } = useData();
   const nav = useNavigate();
   const people = usePeople();
   const [rows, setRows] = useState<Row[]>([]);
@@ -23,7 +23,7 @@ export default function Orders() {
   }, []);
 
   const name = (id: string | null) => people.find((p) => p.id === id)?.full_name ?? '—';
-  const canCreate = ['sales', 'dispatch', 'manager', 'owner'].includes(me.role);
+  const canCreate = hasRole('sales', 'dispatch', 'manager', 'owner');
   const visible = rows
     .filter((o) => show === 'all' ? true : show === 'open' ? !['installed', 'cancelled'].includes(o.status) : o.status === show)
     .filter((o) => !search || `${orderCode(o.number)} ${o.customer_name} ${o.address}`.toLowerCase().includes(search.toLowerCase()));
@@ -34,7 +34,7 @@ export default function Orders() {
       <div className="page-head">
         <div>
           <h1>Orders</h1>
-          <p className="muted" style={{ margin: '6px 0 0' }}>{me.role === 'sales' ? 'Your orders.' : 'Install orders and their jobs. Each job gets one label.'}</p>
+          <p className="muted" style={{ margin: '6px 0 0' }}>{!hasRole('dispatch', 'manager', 'owner') ? 'Your orders.' : 'Install orders and their jobs. Each job gets one label.'}</p>
         </div>
         {canCreate && <Link className="btn primary" to="/orders/new">+ New order</Link>}
       </div>

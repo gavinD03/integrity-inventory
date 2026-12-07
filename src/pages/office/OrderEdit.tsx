@@ -34,7 +34,7 @@ type Head = { customer_name: string; address: string; requested_install_date: st
 export default function OrderEdit() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { me, itemById, isManager } = useData();
+  const { me, itemById, isManager, hasRole } = useData();
   const book = useBuildBook();
   const people = usePeople();
   const [order, setOrder] = useState<OrderWithJobs | null>(null);
@@ -57,9 +57,9 @@ export default function OrderEdit() {
   useEffect(() => { reload(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const byId = useMemo(() => new Map(book.components.map((c) => [c.id, c])), [book.components]);
-  const dispatchy = ['dispatch', 'manager', 'owner'].includes(me.role);
-  const canEdit = !order || dispatchy || (me.role === 'sales' && order.created_by === me.id && order.status === 'pending');
-  const techs = people.filter((p) => p.role === 'tech');
+  const dispatchy = hasRole('dispatch', 'manager', 'owner');
+  const canEdit = !order || dispatchy || (hasRole('sales') && order.created_by === me.id && order.status === 'pending');
+  const techs = people.filter((p) => (p.roles ?? [p.role]).includes('tech'));
   const techName = people.find((p) => p.id === order?.tech_id)?.full_name ?? '';
 
   const setJob = (idx: number, patch: Partial<Job>) => setJobs((js) => js.map((j, i) => (i === idx ? { ...j, ...patch } : j)));

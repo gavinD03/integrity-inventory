@@ -1,6 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { must, supabase } from './supabase';
-import type { Item, ItemBarcode, Kit, Location, PriceBreak, Profile, Settings, SkuCode, StockRow, Supplier } from './types';
+import type { Item, ItemBarcode, Kit, Location, PriceBreak, Profile, Role, Settings, SkuCode, StockRow, Supplier } from './types';
+
+export function rolesOf(p: { role: Role; extra_roles?: Role[] | null }): Role[] {
+  return Array.from(new Set([p.role, ...(p.extra_roles ?? [])]));
+}
 
 export type ScanResult =
   | { kind: 'item'; item: Item; pieces: number; via: 'sku' | 'barcode'; code: string; label: string | null }
@@ -9,6 +13,11 @@ export type ScanResult =
 
 interface Data {
   me: Profile;
+  /** Primary role plus any extra roles. */
+  roles: Role[];
+  hasRole: (...r: Role[]) => boolean;
+  /** Only tech: gets the phone truck screen with no home screen. */
+  techOnly: boolean;
   isManager: boolean;
   locations: Location[];
   items: Item[];
@@ -87,6 +96,9 @@ export function DataProvider({ me, children }: { me: Profile; children: ReactNod
     const locMap = new Map(locations.map((l) => [l.id, l]));
     return {
       me,
+      roles: rolesOf(me),
+      hasRole: (...r) => rolesOf(me).some((x) => r.includes(x)),
+      techOnly: rolesOf(me).every((x) => x === 'tech'),
       isManager: me.role === 'manager' || me.role === 'owner',
       locations, items, breaks, settings, kits, stock, suppliers, skuCodes, barcodes, loading, refresh,
       resolveScan: async (raw) => {
