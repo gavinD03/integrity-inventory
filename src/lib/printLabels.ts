@@ -14,11 +14,11 @@ const COMPANY = 'Integrity Water Treatment';
 const PHONE = '904-868-3609';
 
 const saltLog = (): string => {
-  const rows = Array.from({ length: 12 }, (_, i) => `<tr><td class="n">${i + 1}</td><td></td><td></td><td></td><td></td><td></td></tr>`).join('');
+  const rows = Array.from({ length: 12 }, (_, i) => `<tr><td class="n">${i + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join('');
   return `<h1>Monthly Salt<br>Maintenance Log</h1>
   <table>
-    <colgroup><col style="width:7%"><col style="width:21%"><col style="width:18%"><col style="width:18%"><col style="width:18%"><col style="width:18%"></colgroup>
-    <thead><tr><th>#</th><th>Date</th><th>Level before</th><th>Level after</th><th>Lbs added</th><th>Tech initials</th></tr></thead>
+    <colgroup><col style="width:6%"><col style="width:19%"><col style="width:15%"><col style="width:15%"><col style="width:15%"><col style="width:15%"><col style="width:15%"></colgroup>
+    <thead><tr><th>#</th><th>Date</th><th>Level before</th><th>Level after</th><th>Lbs added</th><th>Hardness level</th><th>Tech initials</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
   <div class="co"><b>${COMPANY}</b><span>${PHONE}</span></div>`;
@@ -43,7 +43,7 @@ const CSS = `@page { size: 4in 6in; margin: 0; }
   h1 { margin: 0; font-size: 18pt; line-height: 1.1; font-weight: 800; text-transform: uppercase; letter-spacing: 0.01em; border-bottom: 3px solid #000; padding-bottom: 0.08in; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { border: 1.5px solid #000; }
-  th { padding: 3px 2px; font-size: 8.5pt; line-height: 1.15; font-weight: 700; text-align: center; vertical-align: middle; }
+  th { padding: 3px 1px; font-size: 7.5pt; line-height: 1.15; font-weight: 700; text-align: center; vertical-align: middle; }
   td { height: 0.3in; }
   td.n { text-align: center; font-size: 8pt; font-weight: 700; }
   .co { display: flex; justify-content: space-between; align-items: baseline; border-top: 3px solid #000; padding-top: 0.06in; font-size: 10pt; }
