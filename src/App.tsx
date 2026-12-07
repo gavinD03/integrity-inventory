@@ -16,6 +16,10 @@ import AuditList from './pages/office/AuditList';
 import AuditRun from './pages/office/AuditRun';
 import Settings from './pages/office/Settings';
 import InventorySettings from './pages/office/InventorySettings';
+import PrintLogs from './pages/print/PrintLogs';
+import PrintBarcodes from './pages/print/PrintBarcodes';
+import PrintJobs from './pages/print/PrintJobs';
+import PrintTickets from './pages/print/PrintTickets';
 import QuotesPage from './pages/office/quotes/QuotesPage';
 import BuildBook from './pages/office/BuildBook';
 import Orders from './pages/office/Orders';
@@ -79,6 +83,7 @@ export default function App() {
             <Route path="/lookbook" element={<Lookbook />} />
             {has('dispatch', 'shop') && <Route path="/pull" element={<PullList />} />}
             {has('shop') && <Route path="/shop" element={<Shop />} />}
+            {has('dispatch') && <Route path="/print/jobs" element={<PrintJobs />} />}
           </Route>
           {has('tech') && <Route path="/truck" element={<TechHome />} />}
           {has('tech') && <Route path="/job" element={<CloseJob />} />}
@@ -110,6 +115,10 @@ export default function App() {
           <Route path="/audits/:id" element={<AuditRun />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/inventory-settings" element={<InventorySettings />} />
+          <Route path="/print/logs" element={<PrintLogs />} />
+          <Route path="/print/barcodes" element={<PrintBarcodes />} />
+          <Route path="/print/jobs" element={<PrintJobs />} />
+          <Route path="/print/tickets" element={<PrintTickets />} />
           <Route path="/quotes" element={<QuotesPage />} />
         </Route>
         <Route path="/truck" element={<TechHome />} />

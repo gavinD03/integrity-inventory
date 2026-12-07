@@ -1,0 +1,93 @@
+// Fixed-layout labels printed from the Labels app (not tied to an item or job).
+// Each template returns one full HTML document sized for the thermal printer.
+
+export interface LabelTemplate {
+  id: string;
+  name: string;
+  size: string;
+  description: string;
+  /** One label's markup (inside a 4in × 6in box). */
+  body: () => string;
+}
+
+const saltLog = (): string => {
+  const rows = Array.from({ length: 12 }, () => '<tr><td></td><td></td><td></td><td></td><td></td></tr>').join('');
+  return `<h1>Monthly Salt<br>Maintenance Log</h1>
+  <table>
+    <colgroup><col style="width:22%"><col style="width:19.5%"><col style="width:19.5%"><col style="width:19.5%"><col style="width:19.5%"></colgroup>
+    <thead><tr><th>Date</th><th>Level before</th><th>Level after</th><th>Lbs added</th><th>Tech initials</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
+};
+
+export const LABEL_TEMPLATES: LabelTemplate[] = [
+  {
+    id: 'salt-log',
+    name: 'Monthly salt maintenance log',
+    size: '4 × 6 in, portrait',
+    description: '12 rows, one per visit. Goes on the brine tank.',
+    body: saltLog,
+  },
+];
+
+const CSS = `@page { size: 4in 6in; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #fff; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: Inter, Arial, Helvetica, sans-serif; }
+  .lbl { width: 4in; height: 6in; padding: 0.25in; display: flex; flex-direction: column; gap: 0.1in; overflow: hidden; page-break-after: always; break-after: page; }
+  .lbl:last-child { page-break-after: auto; break-after: auto; }
+  h1 { margin: 0; font-size: 18pt; line-height: 1.1; font-weight: 800; text-transform: uppercase; letter-spacing: 0.01em; border-bottom: 3px solid #000; padding-bottom: 0.08in; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  th, td { border: 1.5px solid #000; }
+  th { padding: 3px 2px; font-size: 8.5pt; line-height: 1.15; font-weight: 700; text-align: center; vertical-align: middle; }
+  td { height: 0.32in; }`;
+
+export function labelDocument(t: LabelTemplate, copies: number): string {
+  const n = Math.max(1, Math.min(100, Math.floor(copies) || 1));
+  const one = `<div class="lbl">${t.body()}</div>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${t.name}</title><style>${CSS}</style></head><body>${one.repeat(n)}</body></html>`;
+}
+
+/** Same document for an on-screen preview (one label). */
+export function labelPreview(t: LabelTemplate): string {
+  return labelDocument(t, 1);
+}
+
+const escHtml = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+
+export interface TicketSlip {
+  code: string; type: string; when: string; from: string; to: string; by: string;
+  jobRef: string | null; note: string | null; status: string;
+  lines: { qty: number; name: string; sku: string; serial: string | null }[];
+}
+
+/** 4 × 6 ticket slips, one per ticket. Long tickets run onto a second label. */
+export function ticketSlipsDocument(slips: TicketSlip[]): string {
+  const body = slips.map((t) => `<div class="slip">
+    <div class="top"><span class="code">${escHtml(t.code)}</span><span class="st">${escHtml(t.status)}</span></div>
+    <div class="type">${escHtml(t.type)}</div>
+    <div class="meta"><div><b>From</b> ${escHtml(t.from)}</div><div><b>To</b> ${escHtml(t.to)}</div>
+      <div><b>Date</b> ${escHtml(t.when)}</div><div><b>By</b> ${escHtml(t.by)}</div>
+      ${t.jobRef ? `<div><b>Job</b> ${escHtml(t.jobRef)}</div>` : ''}</div>
+    <table><thead><tr><th class="q">Qty</th><th>Item</th></tr></thead><tbody>
+      ${t.lines.map((l) => `<tr><td class="q">${l.qty}</td><td>${escHtml(l.name)}<div class="sku">${escHtml(l.sku)}${l.serial ? ` · SN ${escHtml(l.serial)}` : ''}</div></td></tr>`).join('')}
+    </tbody></table>
+    <div class="tot">${t.lines.length} line${t.lines.length === 1 ? '' : 's'} · ${t.lines.reduce((a, l) => a + l.qty, 0)} pcs</div>
+    ${t.note ? `<div class="note"><b>Note</b> ${escHtml(t.note)}</div>` : ''}
+  </div>`).join('');
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Tickets</title><style>
+    @page { size: 4in 6in; margin: 0.2in; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: #fff; color: #000; font: 10pt Inter, Arial, Helvetica, sans-serif; }
+    .slip { break-after: page; page-break-after: always; display: flex; flex-direction: column; gap: 0.06in; }
+    .slip:last-child { break-after: auto; page-break-after: auto; }
+    .top { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 3px solid #000; padding-bottom: 0.04in; }
+    .code { font: 800 22pt 'Courier New', monospace; } .st { font-weight: 800; text-transform: uppercase; font-size: 10pt; }
+    .type { font-size: 13pt; font-weight: 800; }
+    .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 9.5pt; }
+    table { width: 100%; border-collapse: collapse; } th, td { border-bottom: 1.5px solid #000; padding: 3px 2px; text-align: left; vertical-align: top; }
+    th { font-size: 9pt; border-bottom-width: 2.5px; } .q { width: 0.5in; font-weight: 800; text-align: right; padding-right: 8px; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+    .sku { font: 8.5pt 'Courier New', monospace; } .tot { font-weight: 800; text-align: right; } .note { font-size: 9.5pt; }
+  </style></head><body>${body}</body></html>`;
+}

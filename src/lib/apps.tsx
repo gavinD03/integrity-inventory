@@ -26,6 +26,9 @@ export const ICONS = {
   upload: <I><path d="M12 15V4m0 0-4 4m4-4 4 4" /><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" /></I>,
   swap: <I><path d="M4 8h13l-3-3M20 16H7l3 3" /></I>,
   search: <I><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 5 5" /></I>,
+  printer: <I><path d="M7 9V3h10v6" /><rect x="3" y="9" width="18" height="8" rx="1.5" /><path d="M7 14h10v7H7z" /><path d="M17.5 12h.01" /></I>,
+  barcode: <I><path d="M4 5v14M7 5v14M10 5v14M14 5v14M17 5v14M20 5v14" /></I>,
+  log: <I><rect x="5" y="3" width="14" height="18" rx="1.5" /><path d="M5 8h14M5 12h14M5 16h14M10 3v18" /></I>,
   grid: <I><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></I>,
 };
 
@@ -61,6 +64,16 @@ export const FOLDERS: FolderDef[] = [
     apps: [
       { id: 'truck', label: 'Truck view', to: '/truck', icon: 'truck', roles: ['tech', ...M] },
       { id: 'closejob', label: 'Close a job', to: '/job', icon: 'done', roles: ['tech', ...M] },
+    ],
+  },
+  {
+    id: 'print', label: 'Print', color: 'linear-gradient(160deg, #6b6f76, #2b2e33)',
+    apps: [
+      { id: 'print-logs', label: 'Maintenance logs', to: '/print/logs', icon: 'log', roles: M },
+      { id: 'print-barcodes', label: 'Barcode labels', to: '/print/barcodes', icon: 'barcode', roles: M },
+      { id: 'print-jobs', label: 'Job labels', to: '/print/jobs', icon: 'printer', roles: ['dispatch', ...M] },
+      { id: 'print-tickets', label: 'Tickets', to: '/print/tickets', icon: 'ticket', roles: M },
+      { id: 'print-pull', label: 'Pull list', to: '/pull', icon: 'pull', roles: ['dispatch', 'shop', ...M] },
     ],
   },
   {
