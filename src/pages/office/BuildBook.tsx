@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { must, supabase } from '../../lib/supabase';
-import { ACTION_LABEL, compLabel, conflictBetween, useBuildBook } from '../../lib/build';
+import { ACTION_LABEL, compLabel, conflictBetween, jobTypeLabel, useBuildBook } from '../../lib/build';
 import { SECTIONS, type BuildComponent, type ComponentPart, type PartAction, type Section } from '../../lib/types';
 import { ErrorMsg } from '../../components/ui';
 import SystemEditor, { blankSystem } from '../../components/SystemEditor';
@@ -18,6 +18,7 @@ export default function BuildBook() {
   const [draft, setDraft] = useState<BuildComponent | null>(null);
   const [conf, setConf] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
   const [bump, setBump] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +35,38 @@ export default function BuildBook() {
   }, [selId, book.components, book.conflicts]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
-  const shown = book.components.filter((c) => !search || `${c.code} ${c.name}`.toLowerCase().includes(search.toLowerCase()));
+  const matches = (t: string) => !search || t.toLowerCase().includes(search.toLowerCase());
+  const shown = book.components.filter((c) => (showArchived || c.active || c.id === selId) && matches(`${c.code} ${c.name}`));
+  const archivedCount = book.components.filter((c) => !c.active).length + book.systems.filter((x) => !x.active).length;
+
+  // Archive hides it from orders, the lookbook and new systems but keeps it for past jobs. Delete removes it for good (only if nothing uses it).
+  async function setArchived(kind: 'page' | 'system', id: string, code: string, archived: boolean) {
+    setError(null); setMsg(null);
+    try {
+      must(await supabase.from(kind === 'page' ? 'components' : 'systems').update({ active: !archived }).eq('id', id).select('id'));
+      await book.reload();
+      setMsg(archived ? `${code} archived. It's hidden from orders and the lookbook; past jobs keep it.` : `${code} restored.`);
+    } catch (e) { setError((e as Error).message); }
+  }
+  async function remove(kind: 'page' | 'system', id: string, code: string) {
+    if (!confirm(`Delete ${code} for good? This can't be undone.`)) return;
+    setError(null); setMsg(null);
+    try {
+      must(await supabase.rpc(kind === 'page' ? 'delete_component' : 'delete_system', { p_id: id }));
+      if (kind === 'page') { setSelId(null); setDraft(null); } else setSys(null);
+      await book.reload();
+      setMsg(`${code} deleted.`);
+    } catch (e) { setError((e as Error).message); }
+  }
+  const actionBar = (kind: 'page' | 'system', id: string, code: string, active: boolean) => (
+    <div className="card row" style={{ justifyContent: 'space-between', gap: 10, padding: '10px 14px' }}>
+      <span className="small">{active ? <span className="pill ok">Active</span> : <span className="pill grey">Archived</span>}</span>
+      <span className="row" style={{ gap: 8 }}>
+        <button type="button" className="btn sm" onClick={() => setArchived(kind, id, code, active)}>{active ? 'Archive' : 'Restore'}</button>
+        <button type="button" className="btn sm danger" onClick={() => remove(kind, id, code)}>Delete</button>
+      </span>
+    </div>
+  );
 
   const setPart = (idx: number, patch: Partial<ComponentPart>) =>
     setDraft((d) => d && ({ ...d, component_parts: (d.component_parts ?? []).map((p, i) => (i === idx ? { ...p, ...patch } : p)) }));
@@ -113,16 +145,19 @@ export default function BuildBook() {
       <div className="split">
         <aside className="side" style={{ order: -1 }}>
           <section className="card flush">
-            <div style={{ padding: 12 }}><input className="inp" type="search" placeholder="Search code or name" aria-label="Search components" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+            <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <input className="inp" type="search" placeholder="Search code or name" aria-label="Search components" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <label className="check small"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Show archived ({archivedCount})</label>
+            </div>
             {(() => {
-              const list = book.systems.filter((x) => !search || `${x.code} ${x.name}`.toLowerCase().includes(search.toLowerCase()));
+              const list = book.systems.filter((x) => (showArchived || x.active || x.id === sys?.id) && matches(`${x.code} ${x.name}`));
               return (
                 <div>
                   <div className="small muted" style={{ padding: '8px 12px', fontWeight: 700, borderTop: '1px solid var(--line-2)' }}>Systems ({list.length})</div>
                   {list.map((x) => (
                     <button key={x.id} type="button" className="pick-row tap-row" style={{ padding: '8px 12px', minHeight: 44, background: sys?.id === x.id ? 'var(--accent-soft)' : undefined, opacity: x.active ? 1 : 0.5 }} onClick={() => { setSelId(null); setDraft(null); setSys(x); setMsg(null); setError(null); }}>
                       <span className="grow" style={{ textAlign: 'left' }}><b className="mono">{x.code}</b>{x.name ? ` · ${x.name}` : ''}</span>
-                      <span className="small muted">{x.system_components.length} pages</span>
+                      <span className="small muted">{!x.active ? 'Archived · ' : ''}{jobTypeLabel(x.job_type ?? 'treatment')}</span>
                     </button>
                   ))}
                 </div>
@@ -136,7 +171,7 @@ export default function BuildBook() {
                   {list.map((c) => (
                     <button key={c.id} type="button" className="pick-row tap-row" style={{ padding: '8px 12px', minHeight: 44, background: c.id === selId ? 'var(--accent-soft)' : undefined, opacity: c.active ? 1 : 0.5 }} onClick={() => { setSys(null); setSelId(c.id); setMsg(null); setError(null); }}>
                       <span className="grow" style={{ textAlign: 'left' }}><b className="mono">{c.code}</b>{c.name ? ` · ${c.name}` : ''}</span>
-                      <span className="small muted">rev {c.revision}</span>
+                      <span className="small muted">{!c.active ? 'Archived · ' : ''}rev {c.revision}</span>
                     </button>
                   ))}
                 </div>
@@ -147,7 +182,10 @@ export default function BuildBook() {
         </aside>
 
         <section className="main" style={{ gap: 16 }}>
-          {msg && sys && <div className="ok-msg">{msg}</div>}
+          {msg && <div className="ok-msg">{msg}</div>}
+          <ErrorMsg error={error} />
+          {sys?.id ? actionBar('system', sys.id, sys.code, sys.active) : null}
+          {!sys && draft?.id ? actionBar('page', draft.id, draft.code, sel?.active ?? draft.active) : null}
           {sys ? (
             <SystemEditor system={sys} components={book.components} conflicts={book.conflicts}
               onSaved={async (id, m) => { await book.reload(); setMsg(m); setSys((cur) => cur && { ...cur, id }); }} />
@@ -167,7 +205,6 @@ export default function BuildBook() {
                 <div className="field"><label htmlFor="c-notes">Footer notes (shows SEE NOTE on labels)</label><textarea id="c-notes" value={draft.notes ?? ''} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} /></div>
                 <div className="row">
                   <label className="check"><input type="checkbox" checked={draft.is_none} onChange={(e) => setDraft({ ...draft, is_none: e.target.checked })} /> “None” code (F0 / B0)</label>
-                  <label className="check"><input type="checkbox" checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} /> Active</label>
                   <span className="small muted">Revision {draft.revision} · {draft.revised_on}</span>
                 </div>
               </div>
@@ -247,8 +284,7 @@ export default function BuildBook() {
               <div className="card row" style={{ justifyContent: 'space-between' }}>
                 {draft.id ? <label className="check"><input type="checkbox" checked={bump} onChange={(e) => setBump(e.target.checked)} /> Bump revision when saving changes ({draft.revision} → {nextRev(draft.revision)})</label> : <span />}
                 <div className="row">
-                  <ErrorMsg error={error} />
-                  {msg && <span className="ok-msg">{msg}</span>}
+                  {error && <span className="small" style={{ color: '#b42318' }}>Couldn't save. See the message at the top.</span>}
                   <button className="btn primary" disabled={busy || !changed} onClick={save}>{busy ? 'Saving…' : 'Save page'}</button>
                 </div>
               </div>

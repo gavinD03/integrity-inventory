@@ -249,3 +249,4 @@ html, body { overflow-x: hidden; }
 @media (max-width: 560px) { .slot-row { grid-template-columns: 1fr auto; } .slot-row .slot-label { grid-column: 1 / -1; } }
 .slot-row.slot-other { grid-template-columns: 1fr auto; }
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.btn.danger{color:#b42318;border-color:#e8b4ae}.btn.danger:hover{background:#fdecea}

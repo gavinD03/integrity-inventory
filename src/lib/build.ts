@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { must, supabase } from './supabase';
 import { code128Bits } from './labels';
-import type { BuildComponent, BuildSystem, Conflict, Item, Job, JobType, Order, OrderStatus, Person, Section } from './types';
+import type { BuildComponent, BuildSystem, Conflict, Item, Job, JobItemSlot, JobType, Order, OrderStatus, Person, Section } from './types';
 
 /** "H1-10 · Standard softener head": code and name together wherever a page is shown. */
 export const compLabel = (c: { code: string; name: string }) => (c.name ? `${c.code} · ${c.name}` : c.code);
@@ -20,6 +20,24 @@ export const JOB_TYPES: { key: JobType; label: string }[] = [
   { key: 'well_pump', label: 'Well pump' },
   { key: 'bladder_tank', label: 'Bladder tank' },
 ];
+/** Every product on a job is a real inventory item, picked into one of these slots. */
+export const SLOT: Record<Exclude<JobItemSlot, 'other'>, { label: string; categories?: string[]; qty: number; qtyHint?: string }> = {
+  water_heater: { label: 'Water heater', categories: ['Water heater'], qty: 1 },
+  expansion_tank: { label: 'Expansion tank', categories: ['Water heater', 'Well'], qty: 1 },
+  drain_pan: { label: 'Drain pan', categories: ['Water heater'], qty: 1 },
+  pump: { label: 'Well pump', categories: ['Well', 'Well repair'], qty: 1 },
+  bladder_tank: { label: 'Bladder tank', categories: ['Well', 'Well repair'], qty: 1 },
+  pipe1: { label: 'Pipe 1', categories: ['Pipe'], qty: 1, qtyHint: 'Quantity in the item’s own unit (sticks or feet)' },
+  pipe2: { label: 'Pipe 2', categories: ['Pipe'], qty: 1, qtyHint: 'Quantity in the item’s own unit (sticks or feet)' },
+  pad: { label: 'Pad', qty: 1 },
+};
+export const SLOTS_FOR: Record<JobType, Exclude<JobItemSlot, 'other'>[]> = {
+  treatment: ['pipe1', 'pipe2', 'pad'],
+  water_heater: ['water_heater', 'expansion_tank', 'drain_pan', 'pipe1', 'pipe2', 'pad'],
+  well_pump: ['pump', 'pipe1', 'pipe2', 'pad'],
+  bladder_tank: ['bladder_tank', 'pipe1', 'pipe2', 'pad'],
+};
+
 export const jobTypeLabel = (t: JobType) => JOB_TYPES.find((x) => x.key === t)?.label ?? t;
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {
@@ -56,7 +74,7 @@ export function useBuildBook() {
       const [c, x, y] = await Promise.all([
         supabase.from('components').select('*, component_parts(*)').order('section').order('code'),
         supabase.from('component_conflicts').select('*'),
-        supabase.from('systems').select('*, system_components(section, component_id), system_items(id, item_id, qty)').order('code'),
+        supabase.from('systems').select('*, system_components(section, component_id), system_items(id, item_id, qty, slot)').order('code'),
       ]);
       setSystems((must(y) as BuildSystem[]).map((k) => ({ ...k, system_items: (k.system_items ?? []).map((i) => ({ ...i, qty: Number(i.qty) })) })));
       setComponents((must(c) as BuildComponent[]).map((k) => ({

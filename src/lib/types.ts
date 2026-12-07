@@ -259,8 +259,10 @@ export interface BuildSystem {
   name: string;
   notes: string | null;
   active: boolean;
+  /** Which kind of job this system is for (same choices as orders). */
+  job_type: JobType;
   system_components: { section: Section; component_id: string }[];
-  system_items: { id?: string; item_id: string; qty: number }[];
+  system_items: { id?: string; item_id: string; qty: number; slot?: JobItemSlot }[];
 }
 
 export type OrderStatus = 'pending' | 'ready' | 'printed' | 'built' | 'installed' | 'cancelled';
