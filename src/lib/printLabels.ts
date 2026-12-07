@@ -30,12 +30,12 @@ const logLabel = (title: string, cols: [string, number][], legend?: string, note
 const saltLog = () => logLabel('Monthly Salt<br>Maintenance Log',
   [['Date', 19], ['Level before', 15], ['Level after', 15], ['Lbs added', 15], ['Hardness level', 15], ['Tech initials', 15]]);
 
-const peroxideLog = () => logLabel('Monthly Peroxide<br>Maintenance Log',
+const peroxideLog = () => logLabel('Monthly <span class="f">H<sub>2</sub>O<sub>2</sub></span><br>Maintenance Log',
   [['Date', 22], ['Jug(s) added', 17], ['Percentage', 19], ['Smell<br>(0–3)', 17], ['Tech initials', 19]],
   '<b>Smell:</b> 0 = none &nbsp;·&nbsp; 1 = faint &nbsp;·&nbsp; 2 = noticeable &nbsp;·&nbsp; 3 = strong',
   'Refill main jug every month');
 
-const chlorineLog = () => logLabel('Monthly Chlorine<br>Maintenance Log',
+const chlorineLog = () => logLabel('Monthly <span class="f">NaOCl</span><br>Maintenance Log',
   [['Date', 22], ['Jug(s) added', 17], ['Percentage', 19], ['Chlorine residual (ppm)', 17], ['Tech initials', 19]],
   undefined,
   'Refill main jug every month');
@@ -50,14 +50,14 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
   },
   {
     id: 'peroxide-log',
-    name: 'Monthly peroxide maintenance log',
+    name: 'Monthly H₂O₂ (peroxide) maintenance log',
     size: '4 × 6 in, portrait',
     description: '12 rows, one per visit. Goes on the peroxide tank.',
     body: peroxideLog,
   },
   {
     id: 'chlorine-log',
-    name: 'Monthly chlorine maintenance log',
+    name: 'Monthly NaOCl (chlorine) maintenance log',
     size: '4 × 6 in, portrait',
     description: '12 rows, one per visit. Goes on the chlorine tank.',
     body: chlorineLog,
@@ -70,6 +70,8 @@ const CSS = `@page { size: 4in 6in; margin: 0; }
   body { font-family: Inter, Arial, Helvetica, sans-serif; }
   .lbl { width: 4in; height: 6in; padding: 0.25in; display: flex; flex-direction: column; justify-content: center; gap: 0.1in; overflow: hidden; page-break-after: always; break-after: page; }
   .lbl:last-child { page-break-after: auto; break-after: auto; }
+  h1 .f { text-transform: none; }
+  h1 sub { font-size: 0.6em; vertical-align: baseline; position: relative; top: 0.2em; text-transform: none; }
   h1 { margin: 0; font-size: 18pt; line-height: 1.1; font-weight: 800; text-transform: uppercase; letter-spacing: 0.01em; border-bottom: 3px solid #000; padding-bottom: 0.08in; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   th, td { border: 1.5px solid #000; }
