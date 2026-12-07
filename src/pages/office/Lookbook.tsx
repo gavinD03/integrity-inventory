@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useData } from '../../lib/data';
-import { ACTION_LABEL, useBuildBook } from '../../lib/build';
+import { ACTION_LABEL, compLabel, useBuildBook } from '../../lib/build';
 import { SECTIONS, type Section } from '../../lib/types';
 import { ItemThumb } from '../../components/TechPicker';
 import { ErrorMsg } from '../../components/ui';
@@ -37,10 +37,10 @@ export default function Lookbook() {
       {(section === '' || section === 'systems') && book.systems.filter((x) => x.active && (!search || `${x.code} ${x.name}`.toLowerCase().includes(search.toLowerCase()))).map((x) => (
         <div key={x.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
-            <span className="row" style={{ gap: 10 }}><span className="pill dark-pill">System</span><span className="mono" style={{ fontWeight: 800 }}>{x.code}</span><b>{x.name}</b></span>
+            <span className="row" style={{ gap: 10 }}><span className="pill dark-pill">System</span><b><span className="mono">{x.code}</span>{x.name ? ` · ${x.name}` : ''}</b></span>
           </div>
           <div className="chips">
-            {SECTIONS.map((s) => { const c = byId.get(x.system_components.find((k) => k.section === s.key)?.component_id ?? ''); return c ? <button key={s.key} type="button" className="chip" onClick={() => { setSection(''); setSearch(''); setOpen(c.id); }}>{s.label}: <span className="mono">&nbsp;{c.code}</span></button> : null; })}
+            {SECTIONS.map((s) => { const c = byId.get(x.system_components.find((k) => k.section === s.key)?.component_id ?? ''); return c ? <button key={s.key} type="button" className="chip" onClick={() => { setSection(''); setSearch(''); setOpen(c.id); }}>{`${s.label}: ${compLabel(c)}`}</button> : null; })}
           </div>
           {x.system_items.length > 0 && <div className="small muted">Other: {x.system_items.map((i) => `${itemById(i.item_id)?.name ?? 'item'}${i.qty !== 1 ? ` × ${i.qty}` : ''}`).join(' · ')}</div>}
           {x.notes && <div className="small">{x.notes}</div>}
@@ -54,14 +54,13 @@ export default function Lookbook() {
           const parts = c.component_parts ?? [];
           const conflicts = book.conflicts
             .filter((x) => x.component_a === c.id || x.component_b === c.id)
-            .map((x) => byId.get(x.component_a === c.id ? x.component_b : x.component_a)?.code)
+            .map((x) => { const o = byId.get(x.component_a === c.id ? x.component_b : x.component_a); return o ? compLabel(o) : undefined; })
             .filter(Boolean);
           return (
             <div key={c.id} className="card flush">
               <button type="button" className="pick-row tap-row" style={{ padding: '14px 16px' }} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : c.id)}>
                 <span className="pill grey" style={{ minWidth: 56, textAlign: 'center' }}>{SECTIONS.find((s) => s.key === c.section)?.label}</span>
-                <span className="mono" style={{ fontWeight: 800, minWidth: 90, textAlign: 'left' }}>{c.code}</span>
-                <span className="grow" style={{ textAlign: 'left', fontWeight: 600 }}>{c.name}</span>
+                <span className="grow" style={{ textAlign: 'left', fontWeight: 600 }}><span className="mono" style={{ fontWeight: 800 }}>{c.code}</span>{c.name ? ` · ${c.name}` : ''}</span>
                 <span className="small muted">{c.is_none ? 'none' : `${parts.length} line${parts.length === 1 ? '' : 's'}`} · rev {c.revision}</span>
               </button>
               {isOpen && (

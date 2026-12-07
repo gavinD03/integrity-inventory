@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useData } from '../../lib/data';
 import { must, supabase } from '../../lib/supabase';
 import {
-  activeBuild, blankJob, GOALS, JOB_TYPES, jobCode, jobConflicts, jobLabelsDocument, jobTypeLabel, labelsForOrder, loadOrder,
+  activeBuild, blankJob, compLabel, GOALS, JOB_TYPES, jobCode, jobConflicts, jobLabelsDocument, jobTypeLabel, labelsForOrder, loadOrder,
   orderCode, printHtml, STATUS_LABEL, useBuildBook, usePeople, type JobLabelSize, type OrderWithJobs,
 } from '../../lib/build';
 import { SECTIONS, type BuildComponent, type Job, type JobItemSlot, type JobType, type OrderStatus, type Section } from '../../lib/types';
@@ -228,7 +228,7 @@ export default function OrderEdit() {
                             </Field>
                             {j.system_id && (
                               <div className="chips">
-                                {SECTIONS.map((s) => { const c = byId.get(j.job_components?.find((k) => k.section === s.key)?.component_id ?? ''); return c ? <span key={s.key} className="pill grey">{`${s.label}: `}<span className="mono">{c.code}</span></span> : null; })}
+                                {SECTIONS.map((s) => { const c = byId.get(j.job_components?.find((k) => k.section === s.key)?.component_id ?? ''); return c ? <span key={s.key} className="pill grey">{`${s.label}: ${compLabel(c)}`}</span> : null; })}
                               </div>
                             )}
                             {!book.systems.length && <div className="small muted">No systems yet. Build them in Settings → Build book, or use Custom.</div>}

@@ -4,6 +4,9 @@ import { must, supabase } from './supabase';
 import { code128Bits } from './labels';
 import type { BuildComponent, BuildSystem, Conflict, Item, Job, JobType, Order, OrderStatus, Person, Section } from './types';
 
+/** "H1-10 · Standard softener head": code and name together wherever a page is shown. */
+export const compLabel = (c: { code: string; name: string }) => (c.name ? `${c.code} · ${c.name}` : c.code);
+
 export const orderCode = (n: number) => `O-${String(n).padStart(4, '0')}`;
 export const jobCode = (n: number) => `JOB-${String(n).padStart(6, '0')}`;
 export const parseJobCode = (raw: string): number | null => {
@@ -79,7 +82,7 @@ export function jobConflicts(ids: string[], conflicts: Conflict[], byId: Map<str
   const out: string[] = [];
   for (let i = 0; i < ids.length; i++) for (let k = i + 1; k < ids.length; k++) {
     const c = conflictBetween(conflicts, ids[i], ids[k]);
-    if (c) out.push(`${byId.get(ids[i])?.code} can't go with ${byId.get(ids[k])?.code}${c.note ? ` (${c.note})` : ''}`);
+    if (c) { const a = byId.get(ids[i]); const b = byId.get(ids[k]); out.push(`${a ? compLabel(a) : '?'} can't go with ${b ? compLabel(b) : '?'}${c.note ? ` (${c.note})` : ''}`); }
   }
   return out;
 }
@@ -117,6 +120,7 @@ export interface JobLabel {
   tech: string;
   jobType: string;
   codes: string;       // "H1-10 · T-1054-A · F-PLAT · B6"
+  pages?: string[];    // "H1-10 · Standard softener head" (4×6 only)
   flags: string[];     // DIG, PAD 3x3, WALL brick 1.5", SEE NOTE
 }
 export type JobLabelSize = '4x6' | '2x1';
@@ -148,12 +152,13 @@ export function jobLabelsDocument(labels: JobLabel[], size: JobLabelSize, dpi = 
        .cust { font-size: 16pt; font-weight: 700; } .addr { font-size: 11pt; }
        .meta { font-size: 11pt; display: flex; justify-content: space-between; border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 0.05in 0; }
        .type { font-size: 14pt; font-weight: 700; } .codes { font: 700 18pt 'Courier New', monospace; word-break: break-word; }
+       .pages { font-size: 10pt; line-height: 1.25; }
        .flags { display: flex; flex-wrap: wrap; gap: 0.06in; } .flag { border: 2px solid #000; padding: 1px 6px; font-weight: 800; font-size: 11pt; }
        .bars { height: 1in; margin: auto auto 0; } .code { text-align: center; font: 700 12pt 'Courier New', monospace; }`
     : `@page { size: 2in 1in; margin: 0; }
        .lbl { width: 2in; height: 1in; padding: 0.04in 0.1in; }
        .top { display: flex; justify-content: space-between; font-size: 9pt; font-weight: 800; }
-       .cust, .addr, .meta, .type, .flags { display: none; } .codes { font: 700 7pt 'Courier New', monospace; white-space: nowrap; overflow: hidden; }
+       .cust, .addr, .meta, .type, .flags, .pages { display: none; } .codes { font: 700 7pt 'Courier New', monospace; white-space: nowrap; overflow: hidden; }
        .bars { flex: 1; min-height: 0; margin: 0 auto; } .code { text-align: center; font: 700 7pt 'Courier New', monospace; }`;
   const body = labels.map((l) => `<div class="lbl">
     <div class="top"><span class="ord">${esc(l.order)}</span><span class="seq">Job ${esc(l.seqText)}</span></div>
@@ -161,6 +166,7 @@ export function jobLabelsDocument(labels: JobLabel[], size: JobLabelSize, dpi = 
     <div class="meta"><span>Install ${esc(l.installDate)}</span><span>Tech: ${esc(l.tech || '—')}</span></div>
     <div class="type">${esc(l.jobType)}</div>
     <div class="codes">${esc(l.codes || '')}</div>
+    ${l.pages?.length ? `<div class="pages">${l.pages.map((p) => `<div>${esc(p)}</div>`).join('')}</div>` : ''}
     ${l.flags.length ? `<div class="flags">${l.flags.map((f) => `<span class="flag">${esc(f)}</span>`).join('')}</div>` : '<div class="flags"></div>'}
     ${bars(l.barcode, big ? 3.6 : 1.8, dpi)}
     <div class="code">${esc(l.barcode)}</div>
@@ -221,6 +227,7 @@ export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponen
       jobType: jobTypeLabel(j.job_type),
       codes: [...(j.system_id && systemCode ? [systemCode(j.system_id)] : []), ...comps.map((c) => c.code), ...main.map((m) => m.sku ?? m.name)].filter(Boolean).join(' · '),
       flags,
+      pages: comps.map(compLabel),
     };
   });
 }

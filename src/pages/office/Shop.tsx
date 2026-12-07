@@ -81,7 +81,7 @@ export default function Shop() {
           {comps.map(({ s, c }) => c && (
             <div key={s.key} className="card flush">
               <div className="row" style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', justifyContent: 'space-between' }}>
-                <h2>{s.label}: <span className="mono">{c.code}</span> · {c.name}</h2>
+                <h2>{s.label}: <span className="mono">{c.code}</span>{c.name ? ` · ${c.name}` : ''}</h2>
                 <span className="small muted">rev {c.revision}</span>
               </div>
               {c.base_item_id && (() => { const b = itemById(c.base_item_id); return (

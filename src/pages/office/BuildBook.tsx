@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { must, supabase } from '../../lib/supabase';
-import { ACTION_LABEL, conflictBetween, useBuildBook } from '../../lib/build';
+import { ACTION_LABEL, compLabel, conflictBetween, useBuildBook } from '../../lib/build';
 import { SECTIONS, type BuildComponent, type ComponentPart, type PartAction, type Section } from '../../lib/types';
 import { ErrorMsg } from '../../components/ui';
 import SystemEditor, { blankSystem } from '../../components/SystemEditor';
@@ -121,8 +121,7 @@ export default function BuildBook() {
                   <div className="small muted" style={{ padding: '8px 12px', fontWeight: 700, borderTop: '1px solid var(--line-2)' }}>Systems ({list.length})</div>
                   {list.map((x) => (
                     <button key={x.id} type="button" className="pick-row tap-row" style={{ padding: '8px 12px', minHeight: 44, background: sys?.id === x.id ? 'var(--accent-soft)' : undefined, opacity: x.active ? 1 : 0.5 }} onClick={() => { setSelId(null); setDraft(null); setSys(x); setMsg(null); setError(null); }}>
-                      <span className="mono" style={{ fontWeight: 700, minWidth: 80, textAlign: 'left' }}>{x.code}</span>
-                      <span className="grow" style={{ textAlign: 'left' }}>{x.name}</span>
+                      <span className="grow" style={{ textAlign: 'left' }}><b className="mono">{x.code}</b>{x.name ? ` · ${x.name}` : ''}</span>
                       <span className="small muted">{x.system_components.length} pages</span>
                     </button>
                   ))}
@@ -136,8 +135,7 @@ export default function BuildBook() {
                   <div className="small muted" style={{ padding: '8px 12px', fontWeight: 700, borderTop: '1px solid var(--line-2)' }}>{s.label} ({list.length})</div>
                   {list.map((c) => (
                     <button key={c.id} type="button" className="pick-row tap-row" style={{ padding: '8px 12px', minHeight: 44, background: c.id === selId ? 'var(--accent-soft)' : undefined, opacity: c.active ? 1 : 0.5 }} onClick={() => { setSys(null); setSelId(c.id); setMsg(null); setError(null); }}>
-                      <span className="mono" style={{ fontWeight: 700, minWidth: 80, textAlign: 'left' }}>{c.code}</span>
-                      <span className="grow" style={{ textAlign: 'left' }}>{c.name}</span>
+                      <span className="grow" style={{ textAlign: 'left' }}><b className="mono">{c.code}</b>{c.name ? ` · ${c.name}` : ''}</span>
                       <span className="small muted">rev {c.revision}</span>
                     </button>
                   ))}
@@ -237,7 +235,7 @@ export default function BuildBook() {
                 <div className="chips">
                   {book.components.filter((c) => c.id !== draft.id && c.section !== draft.section && c.active).map((c) => (
                     <button key={c.id} type="button" className="chip" aria-pressed={conf.has(c.id)} onClick={() => { const n = new Set(conf); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); setConf(n); }}>
-                      {c.code}{draft.id && conflictBetween(book.conflicts, draft.id, c.id)?.note ? ' *' : ''}
+                      {compLabel(c)}{draft.id && conflictBetween(book.conflicts, draft.id, c.id)?.note ? ' *' : ''}
                     </button>
                   ))}
                 </div>
