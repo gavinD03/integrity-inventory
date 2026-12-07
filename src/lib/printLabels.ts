@@ -35,6 +35,11 @@ const peroxideLog = () => logLabel('Monthly Peroxide<br>Maintenance Log',
   '<b>Smell:</b> 0 = none &nbsp;·&nbsp; 1 = faint &nbsp;·&nbsp; 2 = noticeable &nbsp;·&nbsp; 3 = strong',
   'Refill main jug every month');
 
+const chlorineLog = () => logLabel('Monthly Chlorine<br>Maintenance Log',
+  [['Date', 22], ['Jug(s) added', 17], ['Percentage', 19], ['Chlorine residual (ppm)', 17], ['Tech initials', 19]],
+  undefined,
+  'Refill main jug every month');
+
 export const LABEL_TEMPLATES: LabelTemplate[] = [
   {
     id: 'salt-log',
@@ -49,6 +54,13 @@ export const LABEL_TEMPLATES: LabelTemplate[] = [
     size: '4 × 6 in, portrait',
     description: '12 rows, one per visit. Goes on the peroxide tank.',
     body: peroxideLog,
+  },
+  {
+    id: 'chlorine-log',
+    name: 'Monthly chlorine maintenance log',
+    size: '4 × 6 in, portrait',
+    description: '12 rows, one per visit. Goes on the chlorine tank.',
+    body: chlorineLog,
   },
 ];
 
