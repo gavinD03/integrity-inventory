@@ -63,6 +63,18 @@ export default function OrderEdit() {
   const techName = people.find((p) => p.id === order?.tech_id)?.full_name ?? '';
 
   const setJob = (idx: number, patch: Partial<Job>) => setJobs((js) => js.map((j, i) => (i === idx ? { ...j, ...patch } : j)));
+  // Picking a system fills head/tank/finish/brine and its other items; everything stays editable.
+  const applySystem = (idx: number, systemId: string) => setJobs((js) => js.map((j, i) => {
+    if (i !== idx) return j;
+    const sys = book.systems.find((x) => x.id === systemId);
+    if (!sys) return { ...j, system_id: null };
+    const keep = (j.job_items ?? []).filter((x) => x.slot !== 'other');
+    return {
+      ...j, system_id: sys.id,
+      job_components: sys.system_components.map((c) => ({ component_id: c.component_id, section: c.section })),
+      job_items: [...keep, ...sys.system_items.map((x) => ({ item_id: x.item_id, qty: x.qty, slot: 'other' as const }))],
+    };
+  }));
   const setSlot = (idx: number, slot: JobItemSlot, itemId: string | null, qty: number) => setJobs((js) => js.map((j, i) => {
     if (i !== idx) return j;
     const rest = (j.job_items ?? []).filter((x) => x.slot !== slot);
@@ -103,7 +115,7 @@ export default function OrderEdit() {
         const allowed = new Set<string>([...SLOTS_FOR[j.job_type], 'other']);
         const picked = (job_items ?? []).filter((x) => x.item_id && x.qty > 0 && allowed.has(x.slot ?? 'other'));
         const data = {
-          ...fields, seq: i + 1, goals: j.job_type === 'treatment' ? (j.goals ?? []) : null,
+          ...fields, system_id: j.job_type === 'treatment' ? (j.system_id ?? null) : null, seq: i + 1, goals: j.job_type === 'treatment' ? (j.goals ?? []) : null,
           pad: picked.some((x) => x.slot === 'pad'), pad_size_in: null,
           pipe1_type: null, pipe1_size_in: null, pipe1_length_ft: null, pipe2_type: null, pipe2_size_in: null, pipe2_length_ft: null,
           wh_fuel: null, wh_gallons: null, wh_drain_pan: null, wh_expansion_tank: null, pump_type: null, bladder_tank_size: null,
@@ -140,7 +152,7 @@ export default function OrderEdit() {
     if (!order) return;
     let dpi = 203;
     try { dpi = Number(localStorage.getItem('iwt-label-dpi')) || 203; localStorage.setItem('iwt-job-label', labelSize); } catch { /* storage blocked */ }
-    await printHtml(jobLabelsDocument(labelsForOrder(order, byId, techName, itemById), labelSize, dpi));
+    await printHtml(jobLabelsDocument(labelsForOrder(order, byId, techName, itemById, (sid) => book.systems.find((x) => x.id === sid)?.code), labelSize, dpi));
     if (order.status === 'pending' || order.status === 'ready') await setStatus('printed');
   }
   async function undoBuild(buildId: string) {
@@ -196,6 +208,12 @@ export default function OrderEdit() {
 
                     {j.job_type === 'treatment' && (
                       <>
+                        <Field label="System" id={`j${idx}-sys`}>
+                          <select id={`j${idx}-sys`} value={j.system_id ?? ''} onChange={(e) => applySystem(idx, e.target.value)}>
+                            <option value="">Custom (pick each page below)</option>
+                            {book.systems.filter((x) => x.active || x.id === j.system_id).map((x) => <option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}
+                          </select>
+                        </Field>
                         <div className="grid2">
                           {SECTIONS.map((s) => (
                             <Field key={s.key} label={s.label} id={`j${idx}-${s.key}`}>

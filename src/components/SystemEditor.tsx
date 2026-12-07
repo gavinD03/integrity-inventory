@@ -1,0 +1,98 @@
+import { useEffect, useMemo, useState } from 'react';
+import { must, supabase } from '../lib/supabase';
+import { jobConflicts } from '../lib/build';
+import { SECTIONS, type BuildComponent, type BuildSystem, type Conflict, type Section } from '../lib/types';
+import ItemChooser from './ItemChooser';
+import { ErrorMsg } from './ui';
+
+export const blankSystem = (): BuildSystem => ({ id: '', code: '', name: '', notes: null, active: true, system_components: [], system_items: [] });
+
+/** Build a complete system from build-book pages (one per section) plus extra stock items. */
+export default function SystemEditor({ system, components, conflicts, onSaved }: {
+  system: BuildSystem;
+  components: BuildComponent[];
+  conflicts: Conflict[];
+  onSaved: (id: string, msg: string) => void;
+}) {
+  const [d, setD] = useState<BuildSystem>(system);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { setD(structuredClone(system)); setError(null); }, [system]);
+
+  const byId = useMemo(() => new Map(components.map((c) => [c.id, c])), [components]);
+  const pickedFor = (s: Section) => d.system_components.find((c) => c.section === s)?.component_id ?? '';
+  const pick = (s: Section, id: string) => setD({ ...d, system_components: [...d.system_components.filter((c) => c.section !== s), ...(id ? [{ section: s, component_id: id }] : [])] });
+  const warn = jobConflicts(d.system_components.map((c) => c.component_id), conflicts, byId);
+  const changed = JSON.stringify(d) !== JSON.stringify(system);
+
+  async function save() {
+    const code = d.code.trim().toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9-]*$/.test(code)) { setError('Code: letters, numbers and dashes only (e.g. SYS-1054-STD).'); return; }
+    if (!d.name.trim()) { setError('Give the system a name.'); return; }
+    if (!d.system_components.length) { setError('Pick at least one page (head, tank, finish or brine).'); return; }
+    if (warn.length) { setError(warn.join('; ')); return; }
+    setBusy(true); setError(null);
+    try {
+      const row = { code, name: d.name.trim(), notes: d.notes?.trim() || null, active: d.active };
+      const id = (must(d.id
+        ? await supabase.from('systems').update(row).eq('id', d.id).select('id').single()
+        : await supabase.from('systems').insert(row).select('id').single()) as { id: string }).id;
+      must(await supabase.from('system_components').delete().eq('system_id', id).select('system_id'));
+      must(await supabase.from('system_components').insert(d.system_components.map((c) => ({ system_id: id, section: c.section, component_id: c.component_id }))).select('system_id'));
+      must(await supabase.from('system_items').delete().eq('system_id', id).select('id'));
+      const items = d.system_items.filter((x) => x.item_id && x.qty > 0);
+      if (items.length) must(await supabase.from('system_items').insert(items.map((x) => ({ system_id: id, item_id: x.item_id, qty: x.qty }))).select('id'));
+      onSaved(id, d.id ? `${code} saved.` : `${code} added.`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="grid2">
+          <div className="field"><label htmlFor="s-code">System code</label><input id="s-code" className="mono" value={d.code} onChange={(e) => setD({ ...d, code: e.target.value.toUpperCase() })} placeholder="SYS-1054-STD" /></div>
+          <div className="field"><label htmlFor="s-name">Name</label><input id="s-name" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} placeholder="Standard softener, 10×54" /></div>
+        </div>
+        <div className="field"><label htmlFor="s-notes">Notes</label><textarea id="s-notes" value={d.notes ?? ''} onChange={(e) => setD({ ...d, notes: e.target.value })} /></div>
+        <label className="check"><input type="checkbox" checked={d.active} onChange={(e) => setD({ ...d, active: e.target.checked })} /> Active (sales can pick it)</label>
+      </div>
+
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2>Head, tank, finish, brine</h2>
+        <div className="grid2">
+          {SECTIONS.map((s) => (
+            <div key={s.key} className="field">
+              <label htmlFor={`s-${s.key}`}>{s.label}</label>
+              <select id={`s-${s.key}`} value={pickedFor(s.key)} onChange={(e) => pick(s.key, e.target.value)}>
+                <option value="">—</option>
+                {components.filter((c) => c.section === s.key && c.active).map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+              </select>
+            </div>
+          ))}
+        </div>
+        {warn.length > 0 && <div className="err">{warn.join(' · ')}</div>}
+      </div>
+
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <h2>Other</h2>
+        <p className="small muted" style={{ margin: 0 }}>Anything the system always needs that isn’t on its pages (bypass, fittings kit, salt…). Comes out of stock when the job is built.</p>
+        {d.system_items.map((x, k) => (
+          <div key={k} className="slot-row slot-other">
+            <ItemChooser title="System item" value={x.item_id || null} onChange={(id) => setD({ ...d, system_items: id ? d.system_items.map((y, kk) => (kk === k ? { ...y, item_id: id } : y)) : d.system_items.filter((_, kk) => kk !== k) })} />
+            <input aria-label="Quantity" type="number" min={0} step="any" className="slot-qty" value={x.qty} onChange={(e) => setD({ ...d, system_items: d.system_items.map((y, kk) => (kk === k ? { ...y, qty: Number(e.target.value) } : y)) })} />
+          </div>
+        ))}
+        <div><button type="button" className="btn sm" onClick={() => setD({ ...d, system_items: [...d.system_items, { item_id: '', qty: 1 }] })}>+ Item from stock</button></div>
+      </div>
+
+      <div className="card row" style={{ justifyContent: 'flex-end' }}>
+        <ErrorMsg error={error} />
+        <button className="btn primary" disabled={busy || !changed} onClick={save}>{busy ? 'Saving…' : 'Save system'}</button>
+      </div>
+    </>
+  );
+}

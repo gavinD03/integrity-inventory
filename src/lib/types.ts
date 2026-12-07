@@ -250,6 +250,17 @@ export interface BuildComponent {
 
 export interface Conflict { component_a: string; component_b: string; note: string | null }
 
+/** A complete system: one component per section plus extra stock items. */
+export interface BuildSystem {
+  id: string;
+  code: string;
+  name: string;
+  notes: string | null;
+  active: boolean;
+  system_components: { section: Section; component_id: string }[];
+  system_items: { id?: string; item_id: string; qty: number }[];
+}
+
 export type OrderStatus = 'pending' | 'ready' | 'printed' | 'built' | 'installed' | 'cancelled';
 export type JobType = 'treatment' | 'water_heater' | 'well_pump' | 'bladder_tank';
 export type JobItemSlot = 'water_heater' | 'expansion_tank' | 'drain_pan' | 'pump' | 'bladder_tank' | 'pipe1' | 'pipe2' | 'pad' | 'other';
@@ -273,6 +284,7 @@ export interface Job {
   order_id?: string;
   seq: number;
   job_type: JobType;
+  system_id?: string | null;
   pipe1_type: string | null; pipe1_size_in: string | null; pipe1_length_ft: number | null;
   pipe2_type: string | null; pipe2_size_in: string | null; pipe2_length_ft: number | null;
   digging: boolean; pad: boolean; pad_size_in: string | null;

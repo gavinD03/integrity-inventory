@@ -4,6 +4,8 @@ import { must, supabase } from '../../lib/supabase';
 import { ACTION_LABEL, conflictBetween, useBuildBook } from '../../lib/build';
 import { SECTIONS, type BuildComponent, type ComponentPart, type PartAction, type Section } from '../../lib/types';
 import { ErrorMsg } from '../../components/ui';
+import SystemEditor, { blankSystem } from '../../components/SystemEditor';
+import type { BuildSystem } from '../../lib/types';
 
 const nextRev = (r: string) => (/^[A-Y]$/.test(r) ? String.fromCharCode(r.charCodeAt(0) + 1) : /^\d+$/.test(r) ? String(Number(r) + 1) : `${r}+`);
 const blank = (section: Section): BuildComponent => ({ id: '', code: '', section, name: '', revision: 'A', revised_on: new Date().toISOString().slice(0, 10), notes: null, is_none: false, active: true, base_item_id: null, base_qty: 1, component_parts: [] });
@@ -13,6 +15,7 @@ export default function BuildBook() {
   const { items, itemById } = useData();
   const book = useBuildBook();
   const [selId, setSelId] = useState<string | null>(null);
+  const [sys, setSys] = useState<BuildSystem | null>(null);
   const [draft, setDraft] = useState<BuildComponent | null>(null);
   const [conf, setConf] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
@@ -22,6 +25,8 @@ export default function BuildBook() {
   const [msg, setMsg] = useState<string | null>(null);
 
   const sel = book.components.find((c) => c.id === selId) ?? null;
+  // After a save/reload, point the open system at its fresh copy so the editor shows saved state.
+  useEffect(() => { setSys((cur) => (cur?.id ? book.systems.find((x) => x.id === cur.id) ?? cur : cur)); }, [book.systems]);
   useEffect(() => {
     if (sel) {
       setDraft(structuredClone(sel));
@@ -102,7 +107,8 @@ export default function BuildBook() {
           <p className="muted" style={{ margin: '6px 0 0' }}>Edit the laminated pages here; sales sees them read-only in the Lookbook. Add and swap lines take parts from stock when a job is built; swap and remove lines put parts back.</p>
         </div>
         <div className="row">
-          {SECTIONS.map((s) => <button key={s.key} className="btn" onClick={() => { setSelId(null); setDraft(blank(s.key)); setConf(new Set()); setMsg(null); setError(null); }}>+ {s.label}</button>)}
+          <button className="btn primary" onClick={() => { setSelId(null); setDraft(null); setSys(blankSystem()); setMsg(null); setError(null); }}>+ System</button>
+          {SECTIONS.map((s) => <button key={s.key} className="btn" onClick={() => { setSys(null); setSelId(null); setDraft(blank(s.key)); setConf(new Set()); setMsg(null); setError(null); }}>+ {s.label}</button>)}
         </div>
       </div>
       <ErrorMsg error={book.error} />
@@ -111,13 +117,28 @@ export default function BuildBook() {
         <aside className="side" style={{ order: -1 }}>
           <section className="card flush">
             <div style={{ padding: 12 }}><input className="inp" type="search" placeholder="Search code or name" aria-label="Search components" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+            {(() => {
+              const list = book.systems.filter((x) => !search || `${x.code} ${x.name}`.toLowerCase().includes(search.toLowerCase()));
+              return (
+                <div>
+                  <div className="small muted" style={{ padding: '8px 12px', fontWeight: 700, borderTop: '1px solid var(--line-2)' }}>Systems ({list.length})</div>
+                  {list.map((x) => (
+                    <button key={x.id} type="button" className="pick-row tap-row" style={{ padding: '8px 12px', minHeight: 44, background: sys?.id === x.id ? 'var(--accent-soft)' : undefined, opacity: x.active ? 1 : 0.5 }} onClick={() => { setSelId(null); setDraft(null); setSys(x); setMsg(null); setError(null); }}>
+                      <span className="mono" style={{ fontWeight: 700, minWidth: 80, textAlign: 'left' }}>{x.code}</span>
+                      <span className="grow" style={{ textAlign: 'left' }}>{x.name}</span>
+                      <span className="small muted">{x.system_components.length} pages</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
             {SECTIONS.map((s) => {
               const list = shown.filter((c) => c.section === s.key);
               return (
                 <div key={s.key}>
                   <div className="small muted" style={{ padding: '8px 12px', fontWeight: 700, borderTop: '1px solid var(--line-2)' }}>{s.label} ({list.length})</div>
                   {list.map((c) => (
-                    <button key={c.id} type="button" className="pick-row tap-row" style={{ padding: '8px 12px', minHeight: 44, background: c.id === selId ? 'var(--accent-soft)' : undefined, opacity: c.active ? 1 : 0.5 }} onClick={() => { setSelId(c.id); setMsg(null); setError(null); }}>
+                    <button key={c.id} type="button" className="pick-row tap-row" style={{ padding: '8px 12px', minHeight: 44, background: c.id === selId ? 'var(--accent-soft)' : undefined, opacity: c.active ? 1 : 0.5 }} onClick={() => { setSys(null); setSelId(c.id); setMsg(null); setError(null); }}>
                       <span className="mono" style={{ fontWeight: 700, minWidth: 80, textAlign: 'left' }}>{c.code}</span>
                       <span className="grow" style={{ textAlign: 'left' }}>{c.name}</span>
                       <span className="small muted">rev {c.revision}</span>
@@ -131,7 +152,11 @@ export default function BuildBook() {
         </aside>
 
         <section className="main" style={{ gap: 16 }}>
-          {!draft ? (
+          {msg && sys && <div className="ok-msg">{msg}</div>}
+          {sys ? (
+            <SystemEditor system={sys} components={book.components} conflicts={book.conflicts}
+              onSaved={async (id, m) => { await book.reload(); setMsg(m); setSys((cur) => cur && { ...cur, id }); }} />
+          ) : !draft ? (
             <div className="card muted">Pick a page on the left, or add one.</div>
           ) : (
             <>

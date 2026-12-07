@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { must, supabase } from './supabase';
 import { code128Bits } from './labels';
-import type { BuildComponent, Conflict, Item, Job, JobType, Order, OrderStatus, Person, Section } from './types';
+import type { BuildComponent, BuildSystem, Conflict, Item, Job, JobType, Order, OrderStatus, Person, Section } from './types';
 
 export const orderCode = (n: number) => `O-${String(n).padStart(4, '0')}`;
 export const jobCode = (n: number) => `JOB-${String(n).padStart(6, '0')}`;
@@ -45,14 +45,17 @@ export function blankJob(seq: number, job_type: JobType = 'treatment'): Job {
 export function useBuildBook() {
   const [components, setComponents] = useState<BuildComponent[]>([]);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [systems, setSystems] = useState<BuildSystem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reload = useCallback(async () => {
     try {
-      const [c, x] = await Promise.all([
+      const [c, x, y] = await Promise.all([
         supabase.from('components').select('*, component_parts(*)').order('section').order('code'),
         supabase.from('component_conflicts').select('*'),
+        supabase.from('systems').select('*, system_components(section, component_id), system_items(id, item_id, qty)').order('code'),
       ]);
+      setSystems((must(y) as BuildSystem[]).map((k) => ({ ...k, system_items: (k.system_items ?? []).map((i) => ({ ...i, qty: Number(i.qty) })) })));
       setComponents((must(c) as BuildComponent[]).map((k) => ({
         ...k,
         base_qty: Number(k.base_qty ?? 1),
@@ -63,7 +66,7 @@ export function useBuildBook() {
     } catch (e) { setError((e as Error).message); } finally { setLoaded(true); }
   }, []);
   useEffect(() => { reload(); }, [reload]);
-  return { components, conflicts, loaded, error, reload };
+  return { components, conflicts, systems, loaded, error, reload };
 }
 
 export const conflictBetween = (conflicts: Conflict[], a: string, b: string) => {
@@ -192,7 +195,7 @@ export function printHtml(html: string): Promise<void> {
 }
 
 /** Builds the label text for each job of an order. */
-export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponent>, techName: string, itemById: (id: string) => Item | undefined): JobLabel[] {
+export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponent>, techName: string, itemById: (id: string) => Item | undefined, systemCode?: (id: string) => string | undefined): JobLabel[] {
   const sectionOrder: Section[] = ['head', 'tank', 'finish', 'brine'];
   return o.jobs.map((j) => {
     const comps = sectionOrder
@@ -216,7 +219,7 @@ export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponen
       installDate: new Date(`${o.requested_install_date}T12:00:00`).toLocaleDateString(),
       tech: techName,
       jobType: jobTypeLabel(j.job_type),
-      codes: [...comps.map((c) => c.code), ...main.map((m) => m.sku ?? m.name)].join(' · '),
+      codes: [...(j.system_id && systemCode ? [systemCode(j.system_id)] : []), ...comps.map((c) => c.code), ...main.map((m) => m.sku ?? m.name)].filter(Boolean).join(' · '),
       flags,
     };
   });

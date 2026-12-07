@@ -9,14 +9,14 @@ import { ErrorMsg } from '../../components/ui';
 export default function Lookbook() {
   const { itemById } = useData();
   const book = useBuildBook();
-  const [section, setSection] = useState<Section | ''>('');
+  const [section, setSection] = useState<Section | '' | 'systems'>('');
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const byId = useMemo(() => new Map(book.components.map((c) => [c.id, c])), [book.components]);
 
   const shown = book.components
     .filter((c) => c.active)
-    .filter((c) => !section || c.section === section)
+    .filter((c) => section !== 'systems' && (!section || c.section === section))
     .filter((c) => !search || `${c.code} ${c.name}`.toLowerCase().includes(search.toLowerCase()));
 
   return (
@@ -30,10 +30,23 @@ export default function Lookbook() {
       </div>
       <div className="chips chip-scroll" role="group" aria-label="Section">
         <button className="chip" aria-pressed={!section} onClick={() => setSection('')}>All</button>
+        <button className="chip" aria-pressed={section === 'systems'} onClick={() => setSection('systems')}>Systems</button>
         {SECTIONS.map((s) => <button key={s.key} className="chip" aria-pressed={section === s.key} onClick={() => setSection(s.key)}>{s.label}</button>)}
       </div>
       <ErrorMsg error={book.error} />
-      {book.loaded && shown.length === 0 && <div className="card muted">No codes here yet.</div>}
+      {(section === '' || section === 'systems') && book.systems.filter((x) => x.active && (!search || `${x.code} ${x.name}`.toLowerCase().includes(search.toLowerCase()))).map((x) => (
+        <div key={x.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="row" style={{ gap: 10 }}><span className="pill dark-pill">System</span><span className="mono" style={{ fontWeight: 800 }}>{x.code}</span><b>{x.name}</b></span>
+          </div>
+          <div className="chips">
+            {SECTIONS.map((s) => { const c = byId.get(x.system_components.find((k) => k.section === s.key)?.component_id ?? ''); return c ? <button key={s.key} type="button" className="chip" onClick={() => { setSection(''); setSearch(''); setOpen(c.id); }}>{s.label}: <span className="mono">&nbsp;{c.code}</span></button> : null; })}
+          </div>
+          {x.system_items.length > 0 && <div className="small muted">Other: {x.system_items.map((i) => `${itemById(i.item_id)?.name ?? 'item'}${i.qty !== 1 ? ` × ${i.qty}` : ''}`).join(' · ')}</div>}
+          {x.notes && <div className="small">{x.notes}</div>}
+        </div>
+      ))}
+      {book.loaded && section !== 'systems' && shown.length === 0 && <div className="card muted">No codes here yet.</div>}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {shown.map((c) => {
