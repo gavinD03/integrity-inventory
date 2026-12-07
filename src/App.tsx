@@ -20,6 +20,7 @@ import PrintLogs from './pages/print/PrintLogs';
 import PrintBarcodes from './pages/print/PrintBarcodes';
 import PrintJobs from './pages/print/PrintJobs';
 import PrintTickets from './pages/print/PrintTickets';
+import PrintSystems from './pages/print/PrintSystems';
 import QuotesPage from './pages/office/quotes/QuotesPage';
 import BuildBook from './pages/office/BuildBook';
 import Orders from './pages/office/Orders';
@@ -84,6 +85,7 @@ export default function App() {
             {has('dispatch', 'shop') && <Route path="/pull" element={<PullList />} />}
             {has('shop') && <Route path="/shop" element={<Shop />} />}
             {has('dispatch') && <Route path="/print/jobs" element={<PrintJobs />} />}
+            {has('dispatch', 'shop') && <Route path="/print/systems" element={<PrintSystems />} />}
           </Route>
           {has('tech') && <Route path="/truck" element={<TechHome />} />}
           {has('tech') && <Route path="/job" element={<CloseJob />} />}
@@ -119,6 +121,7 @@ export default function App() {
           <Route path="/print/barcodes" element={<PrintBarcodes />} />
           <Route path="/print/jobs" element={<PrintJobs />} />
           <Route path="/print/tickets" element={<PrintTickets />} />
+          <Route path="/print/systems" element={<PrintSystems />} />
           <Route path="/quotes" element={<QuotesPage />} />
         </Route>
         <Route path="/truck" element={<TechHome />} />

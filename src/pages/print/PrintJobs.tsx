@@ -34,7 +34,7 @@ export default function PrintJobs() {
       const full = await loadOrder(o.id);
       if (!full.jobs.length) throw new Error(`${orderCode(o.number)} has no jobs yet.`);
       const tech = people.find((p) => p.id === o.tech_id)?.full_name ?? '';
-      await printHtml(jobLabelsDocument(labelsForOrder(full, byId, tech, itemById, (sid) => book.systems.find((x) => x.id === sid)?.code), size, dpi));
+      await printHtml(jobLabelsDocument(labelsForOrder(full, byId, tech, itemById, (sid) => book.systems.find((x) => x.id === sid)), size, dpi));
       if (o.status === 'pending' || o.status === 'ready') {
         must(await supabase.from('orders').update({ status: 'printed' }).eq('id', o.id).select('id'));
         await load();

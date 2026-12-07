@@ -142,8 +142,10 @@ export interface JobLabel {
   flags: string[];     // DIG, PAD 3x3, WALL brick 1.5", SEE NOTE
   /** Parts to pull for this job (4×6 only): name, SKU (barcode) and quantity. */
   parts?: { name: string; sku: string | null; qty: number }[];
-  /** Order and job notes, printed in full on the 4×6. */
+  /** Order, job, system and build-page notes, printed in full on the 4×6. */
   notes?: string[];
+  /** The system's own code when the job uses one: the 4×6 barcode (same on every order). */
+  systemCode?: string;
 }
 
 /**
@@ -166,7 +168,7 @@ export type JobLabelSize = '4x6' | '2x1';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
 
-function bars(text: string, widthIn: number, dpi: number) {
+export function bars(text: string, widthIn: number, dpi: number) {
   const bits = code128Bits(text);
   const widthDots = widthIn * dpi;
   let dots = Math.floor(widthDots / (bits.length + 20));
@@ -189,7 +191,7 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
     <div class="addr">${esc(l.address)}</div>
     <div class="meta"><span><b>Install</b> ${esc(l.installDate)}</span><span><b>Tech</b> ${esc(l.tech || '—')}</span></div>
     <div class="meta2"><b>${esc(l.jobType)}</b>${l.codes ? ` · <span class="mono">${esc(l.codes)}</span>` : ''}</div>
-    <div class="jobbar">${(() => { try { return bars(l.barcode, 3.3, dpi); } catch { return ''; } })()}<div class="jbcode">${esc(l.barcode)} · scan to load every part</div></div>
+    <div class="jobbar">${(() => { try { return bars(l.systemCode ?? l.barcode, 3.3, dpi); } catch { return ''; } })()}<div class="jbcode">${l.systemCode ? `SYSTEM ${esc(l.systemCode)} · scan for its build sheet` : `${esc(l.barcode)} · custom job · scan for its parts`}</div></div>
     ${l.flags.filter((f) => f !== 'SEE NOTE').length ? `<div class="flags">${l.flags.filter((f) => f !== 'SEE NOTE').map((f) => `<span class="flag">${esc(f)}</span>`).join('')}</div>` : ''}
     ${l.notes?.length ? `<div class="notes"><b>Notes:</b> ${l.notes.map(esc).join(' · ')}</div>` : ''}
     <table class="parts">
@@ -287,7 +289,7 @@ export function printHtml(html: string): Promise<void> {
 }
 
 /** Builds the label text for each job of an order. */
-export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponent>, techName: string, itemById: (id: string) => Item | undefined, systemCode?: (id: string) => string | undefined): JobLabel[] {
+export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponent>, techName: string, itemById: (id: string) => Item | undefined, systemOf?: (id: string) => Pick<BuildSystem, 'code' | 'notes'> | undefined): JobLabel[] {
   const sectionOrder: Section[] = ['head', 'tank', 'finish', 'brine'];
   return o.jobs.map((j) => {
     const comps = sectionOrder
@@ -301,7 +303,8 @@ export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponen
     const pad = slot('pad')[0];
     if (pad) flags.push(`PAD ${pad.sku ?? pad.name}`);
     if (j.wall_drill) flags.push(`WALL ${j.wall_type ?? ''} ${j.wall_hole_size_in ?? ''}"`.replace(/\s+/g, ' ').trim());
-    if (comps.some((c) => c.notes) || j.notes) flags.push('SEE NOTE');
+    const sys = j.system_id && systemOf ? systemOf(j.system_id) : undefined;
+    if (comps.some((c) => c.notes) || j.notes || sys?.notes) flags.push('SEE NOTE');
     return {
       barcode: jobCode(j.number ?? 0),
       order: orderCode(o.number),
@@ -311,11 +314,12 @@ export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponen
       installDate: new Date(`${o.requested_install_date}T12:00:00`).toLocaleDateString(),
       tech: techName,
       jobType: jobTypeLabel(j.job_type),
-      codes: [...(j.system_id && systemCode ? [systemCode(j.system_id)] : []), ...comps.map((c) => c.code), ...main.map((m) => m.sku ?? m.name)].filter(Boolean).join(' · '),
+      codes: [...(sys ? [sys.code] : []), ...comps.map((c) => c.code), ...main.map((m) => m.sku ?? m.name)].filter(Boolean).join(' · '),
+      systemCode: sys?.code,
       flags,
       pages: comps.map(compLabel),
       parts: jobPullParts(j, byId, itemById),
-      notes: [o.notes, j.notes, ...comps.filter((c) => c.notes).map((c) => `${c.code}: ${c.notes}`)].filter((n): n is string => !!n && !!n.trim()),
+      notes: [o.notes, j.notes, sys?.notes ? `${sys.code}: ${sys.notes}` : null, ...comps.filter((c) => c.notes).map((c) => `${c.code}: ${c.notes}`)].filter((n): n is string => !!n && !!n.trim()),
     };
   });
 }

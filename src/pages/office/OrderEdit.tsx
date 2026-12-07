@@ -144,7 +144,7 @@ export default function OrderEdit() {
     if (!order) return;
     let dpi = 203;
     try { dpi = Number(localStorage.getItem('iwt-label-dpi')) || 203; localStorage.setItem('iwt-job-label', labelSize); } catch { /* storage blocked */ }
-    await printHtml(jobLabelsDocument(labelsForOrder(order, byId, techName, itemById, (sid) => book.systems.find((x) => x.id === sid)?.code), labelSize, dpi));
+    await printHtml(jobLabelsDocument(labelsForOrder(order, byId, techName, itemById, (sid) => book.systems.find((x) => x.id === sid)), labelSize, dpi));
     if (order.status === 'pending' || order.status === 'ready') await setStatus('printed');
   }
   async function undoBuild(buildId: string) {
