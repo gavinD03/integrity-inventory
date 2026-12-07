@@ -181,24 +181,21 @@ function bars(text: string, widthIn: number, dpi: number) {
   return `<svg class="bars" style="width:${((bits.length * dots) / dpi).toFixed(4)}in" viewBox="0 0 ${bits.length} 1" preserveAspectRatio="none" shape-rendering="crispEdges">${rects}</svg>`;
 }
 
-/** 4×6 job label: customer, date, and every part to pull with its barcode and quantity. Long lists run onto a second label. */
+/** 4×6 job label: customer, date, one job barcode (scan to load every part), and every part to pull with SKU and quantity. Long lists run onto a second label. */
 function bigJobLabels(labels: JobLabel[], dpi: number): string {
   const body = labels.map((l) => `<section class="job">
     <div class="top"><span class="ord">${esc(l.order)}</span><span class="seq">Job ${esc(l.seqText)}</span></div>
     <div class="cust">${esc(l.customer)}</div>
     <div class="addr">${esc(l.address)}</div>
     <div class="meta"><span><b>Install</b> ${esc(l.installDate)}</span><span><b>Tech</b> ${esc(l.tech || '—')}</span></div>
-    <div class="meta2"><b>${esc(l.jobType)}</b>${l.codes ? ` · <span class="mono">${esc(l.codes)}</span>` : ''}<span class="jc">${esc(l.barcode)}</span></div>
+    <div class="meta2"><b>${esc(l.jobType)}</b>${l.codes ? ` · <span class="mono">${esc(l.codes)}</span>` : ''}</div>
+    <div class="jobbar">${(() => { try { return bars(l.barcode, 3.3, dpi); } catch { return ''; } })()}<div class="jbcode">${esc(l.barcode)} · scan to load every part</div></div>
     ${l.flags.filter((f) => f !== 'SEE NOTE').length ? `<div class="flags">${l.flags.filter((f) => f !== 'SEE NOTE').map((f) => `<span class="flag">${esc(f)}</span>`).join('')}</div>` : ''}
     ${l.notes?.length ? `<div class="notes"><b>Notes:</b> ${l.notes.map(esc).join(' · ')}</div>` : ''}
     <table class="parts">
-      <colgroup><col style="width:0.42in"><col><col style="width:1.9in"></colgroup>
-      <thead><tr><th colspan="3" class="ctx">${esc(l.order)} · Job ${esc(l.seqText)} · ${esc(l.customer)}</th></tr><tr><th class="q">Qty</th><th>Part</th><th class="bc">Barcode</th></tr></thead>
-      <tbody>${(l.parts ?? []).map((p) => {
-        let code = '';
-        if (p.sku) { try { code = bars(p.sku, 1.85, dpi); } catch { code = ''; } }
-        return `<tr><td class="q">${Number(p.qty.toFixed(2))}</td><td class="nm">${esc(p.name)}</td><td class="bc">${code}<div class="sku">${esc(p.sku ?? 'NO SKU')}</div></td></tr>`;
-      }).join('') || '<tr><td colspan="3" class="none">No parts picked for this job.</td></tr>'}</tbody>
+      <colgroup><col style="width:0.42in"><col><col style="width:1.25in"></colgroup>
+      <thead><tr><th colspan="3" class="ctx">${esc(l.order)} · Job ${esc(l.seqText)} · ${esc(l.customer)}</th></tr><tr><th class="q">Qty</th><th>Part</th><th>SKU</th></tr></thead>
+      <tbody>${(l.parts ?? []).map((p) => `<tr><td class="q">${Number(p.qty.toFixed(2))}</td><td class="nm">${esc(p.name)}</td><td class="sku">${esc(p.sku ?? 'NO SKU')}</td></tr>`).join('') || '<tr><td colspan="3" class="none">No parts picked for this job.</td></tr>'}</tbody>
     </table>
   </section>`).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><title>Job labels</title><style>
@@ -218,15 +215,15 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
     table.parts { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 0.02in; }
     .parts th.ctx { font-size: 7.5pt; font-weight: 700; border-bottom: 0; padding: 0 2px 1px; text-align: left; }
     .parts th { text-align: left; font-size: 8.5pt; border-bottom: 2.5px solid #000; padding: 2px; }
-    .parts td { border-bottom: 1.5px solid #000; padding: 3px 2px; vertical-align: middle; }
+    .parts td { border-bottom: 1.5px solid #000; padding: 4px 2px; vertical-align: middle; }
     .parts tr { break-inside: avoid; page-break-inside: avoid; }
     .parts .q { width: 0.42in; text-align: right; font-size: 12pt; font-weight: 800; padding-right: 6px; }
     .parts th.q { font-size: 8.5pt; }
     .parts .nm { font-size: 9.5pt; font-weight: 700; line-height: 1.15; word-break: break-word; }
-    .parts .bc { width: 1.9in; text-align: center; } .parts th.bc { text-align: center; }
-    .bars { display: block; fill: #000; height: 0.34in; margin: 0 auto; }
-    .sku { font: 700 7.5pt 'Courier New', monospace; margin-top: 1px; word-break: break-all; }
+        .bars { display: block; fill: #000; height: 0.34in; margin: 0 auto; }
+    .parts td.sku { font: 700 8pt 'Courier New', monospace; word-break: break-all; }
     .none { font-style: italic; text-align: center; }
+    .jobbar { text-align: center; } .jobbar .bars { height: 0.6in; } .jbcode { font: 700 8.5pt 'Courier New', monospace; margin-top: 1px; }
   </style></head><body>${body}</body></html>`;
 }
 
