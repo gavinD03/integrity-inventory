@@ -152,6 +152,23 @@ export interface JobLabel {
  * What to pull from the warehouse for one job, same rules as a build: each page's prebuilt base unit,
  * its add and swap lines, and the job's own items (slots, system items, other). Verify lines pull nothing.
  */
+export function pullTotals(componentIds: string[], extra: { item_id: string; qty: number }[], byId: Map<string, BuildComponent>): Map<string, number> {
+  const totals = new Map<string, number>();
+  const add = (id: string | null | undefined, q: number) => { if (id && q > 0) totals.set(id, (totals.get(id) ?? 0) + q); };
+  for (const cid of componentIds) {
+    const c = byId.get(cid);
+    if (!c || c.is_none) continue;
+    add(c.base_item_id, Number(c.base_qty ?? 1));
+    for (const p of c.component_parts ?? []) if (p.action === 'add' || p.action === 'swap') add(p.item_id, Number(p.qty));
+  }
+  for (const x of extra) add(x.item_id, Number(x.qty));
+  return totals;
+}
+
+/** Everything a system pulls from stock: its pages (base unit, add and swap lines) and its own items. */
+export const systemPullParts = (sys: BuildSystem, byId: Map<string, BuildComponent>) =>
+  [...pullTotals(sys.system_components.map((c) => c.component_id), sys.system_items, byId)].map(([item_id, qty]) => ({ item_id, qty }));
+
 export function jobPullParts(j: Job, byId: Map<string, BuildComponent>, itemById: (id: string) => Item | undefined) {
   const totals = new Map<string, number>();
   const add = (id: string | null | undefined, q: number) => { if (id && q > 0) totals.set(id, (totals.get(id) ?? 0) + q); };

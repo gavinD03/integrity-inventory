@@ -9,6 +9,8 @@ import ChangePassword from '../../components/ChangePassword';
 import Scanner from '../../components/Scanner';
 import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import { ICONS } from '../../lib/apps';
+import { jobTypeLabel, systemPullParts, useBuildBook } from '../../lib/build';
+import type { BuildSystem } from '../../lib/types';
 
 type SheetKind = null | 'load' | 'transfer' | 'return' | 'count' | 'done' | 'search';
 
@@ -34,6 +36,21 @@ export default function TechHome() {
   const [pwOpen, setPwOpen] = useState(false);
   const [scan, setScan] = useState(false);
   const [order, setOrder] = useState<string[]>([]); // picked items, in the order they were added
+  // Load truck by system: scan a system barcode, tick parts off as you grab them. Nothing moves until the load is submitted.
+  const book = useBuildBook();
+  const compById = useMemo(() => new Map(book.components.map((c) => [c.id, c])), [book.components]);
+  const [checklist, setChecklist] = useState<{ sys: BuildSystem; lines: { item_id: string; qty: number }[]; ticked: Set<string> } | null>(null);
+  const openSystem = (code: string) => {
+    const sys = book.systems.find((x) => x.active && x.code.toUpperCase() === code.trim().toUpperCase());
+    if (!sys) return false;
+    setChecklist({ sys, lines: systemPullParts(sys, compById).filter((l) => itemById(l.item_id)), ticked: new Set() });
+    return true;
+  };
+  const tick = (itemId: string, n: number, on: boolean) => {
+    setChecklist((c) => { if (!c) return c; const t = new Set(c.ticked); if (on) t.add(itemId); else t.delete(itemId); return { ...c, ticked: t }; });
+    setPick((p) => ({ ...p, [itemId]: Math.max(0, (p[itemId] ?? 0) + (on ? n : -n)) }));
+    if (on) setOrder((o) => (o.includes(itemId) ? o : [...o, itemId]));
+  };
 
   // Everything is counted in individual pieces on the truck, fittings included.
   const tracked = useMemo(() => items.filter((i) => i.strategy !== 'job'), [items]);
@@ -60,7 +77,7 @@ export default function TechHome() {
     setPick({}); setOrder([]); setError(null); setSheet(k);
     if (k === 'transfer') setDest(trucks.find((t) => t.id !== truckId)?.id ?? null);
   };
-  const close = () => { setSheet(null); setPick({}); setOrder([]); setError(null); };
+  const close = () => { setSheet(null); setPick({}); setOrder([]); setError(null); setChecklist(null); };
 
   const fromTruck = sheet === 'transfer' || sheet === 'return';
   // Return can send back anything on the truck, including fittings loaded by the box.
@@ -266,7 +283,16 @@ export default function TechHome() {
             browse={fromTruck ? sourceAll : items.filter((i) => i.strategy !== 'job' && qty(i.id, warehouse?.id) > 0)}
             browseLabel={fromTruck ? 'On your truck' : 'In the warehouse'}
             note={(i) => fromTruck ? `${qty(i.id, truckId)} on truck` : `warehouse ${qty(i.id, warehouse?.id)} · truck ${qty(i.id, truckId)}`}
+            onOtherCode={sheet === 'load' ? openSystem : undefined}
           />
+          {sheet === 'load' && book.systems.some((x) => x.active) && (
+            <div className="row" style={{ flexWrap: 'nowrap', gap: 8, padding: '4px 0 8px' }}>
+              <select className="inp" aria-label="Load a whole system" value="" onChange={(e) => e.target.value && openSystem(e.target.value)}>
+                <option value="">Load a system (or scan its barcode)…</option>
+                {book.systems.filter((x) => x.active).map((x) => <option key={x.id} value={x.code}>{x.code} · {x.name}</option>)}
+              </select>
+            </div>
+          )}
           <div className="picked-head">Added to this ticket{order.length ? ` · ${order.length}` : ''}</div>
           {order.length === 0 && <div className="muted small" style={{ padding: '4px 0 8px' }}>Tap an item above (or scan it), set how many, and it shows up here.</div>}
           {order.map((id) => {
@@ -286,6 +312,41 @@ export default function TechHome() {
           })}
         </Sheet>
       )}
+
+      {sheet === 'load' && checklist && (() => {
+        const all = checklist.lines.length > 0 && checklist.lines.every((l) => checklist.ticked.has(l.item_id));
+        return (
+          <Sheet
+            title={`${checklist.sys.code} checklist`}
+            sub={`${checklist.sys.name} · ${jobTypeLabel(checklist.sys.job_type ?? 'treatment')}`}
+            onClose={() => setChecklist(null)}
+            foot={<button className="btn primary block" onClick={() => setChecklist(null)}>Done · {checklist.ticked.size} of {checklist.lines.length} grabbed</button>}
+          >
+            <p className="small muted" style={{ margin: '4px 0 8px' }}>Tick each part as you grab it. Ticked parts go on this load ticket. Nothing leaves stock until you submit the load.</p>
+            {checklist.sys.notes && <div className="note small" style={{ marginBottom: 8 }}><b>System note:</b> {checklist.sys.notes}</div>}
+            <label className="check" style={{ padding: '4px 0 8px' }}>
+              <input type="checkbox" checked={all} onChange={(e) => checklist.lines.forEach((l) => { if (checklist.ticked.has(l.item_id) !== e.target.checked) tick(l.item_id, l.qty, e.target.checked); })} /> Grabbed everything
+            </label>
+            {checklist.lines.map((l) => {
+              const i = itemById(l.item_id)!;
+              const on = checklist.ticked.has(l.item_id);
+              const wh = qty(l.item_id, warehouse?.id);
+              return (
+                <label key={l.item_id} className="pick-row" style={{ cursor: 'pointer', opacity: on ? 0.6 : 1 }}>
+                  <input type="checkbox" checked={on} onChange={(e) => tick(l.item_id, l.qty, e.target.checked)} style={{ width: 26, height: 26, flex: 'none' }} aria-label={`Grabbed ${i.name}`} />
+                  <ItemThumb item={i} size={40} />
+                  <div className="grow">
+                    <div style={{ fontWeight: 600, textDecoration: on ? 'line-through' : undefined }}>{i.name}</div>
+                    <div className="small muted">{[i.sku, `warehouse ${wh}`].filter(Boolean).join(' · ')}{wh < l.qty ? ' · not enough in warehouse' : ''}</div>
+                  </div>
+                  <div className="mono" style={{ fontSize: 20, fontWeight: 700 }}>×{Number(l.qty.toFixed(2))}</div>
+                </label>
+              );
+            })}
+            {!checklist.lines.length && <div className="small muted">This system has no stock parts yet. Add them in Settings → Build book.</div>}
+          </Sheet>
+        );
+      })()}
 
       {sheet === 'search' && (
         <Sheet title="Search inventory" sub={`Warehouse and ${truck.name}`} onClose={close}>

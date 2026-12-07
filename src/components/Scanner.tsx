@@ -14,11 +14,13 @@ type Found = Extract<ScanResult, { kind: 'item' }>;
  *
  * onItem is called for every recognized scan and returns the message to show (e.g. "+50 → 100").
  */
-export default function Scanner({ title, onItem, onCapture, onClose, allowInactive = false }: {
+export default function Scanner({ title, onItem, onCapture, onOtherCode, onClose, allowInactive = false }: {
   title: string;
   onItem?: (r: Found) => string | Promise<string>;
   /** Capture mode: return the first raw code and skip item lookup (used when linking a barcode). */
   onCapture?: (code: string) => void;
+  /** Codes that aren't items (e.g. a system barcode): return true if handled. */
+  onOtherCode?: (code: string) => boolean;
   onClose: () => void;
   allowInactive?: boolean;
 }) {
@@ -50,6 +52,9 @@ export default function Scanner({ title, onItem, onCapture, onClose, allowInacti
         setUnknown(null);
       } else if (r.kind === 'inactive' && !allowInactive) {
         push(`This item is inactive: ${r.name}`, 'warn');
+      } else if (onOtherCode?.(code)) {
+        navigator.vibrate?.(40);
+        setUnknown(null);
       } else {
         navigator.vibrate?.([30, 40, 30]);
         if (isManager) setUnknown(code);

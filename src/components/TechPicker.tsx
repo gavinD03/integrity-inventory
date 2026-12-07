@@ -16,7 +16,7 @@ export function ItemThumb({ item, size = 44 }: { item: Item; size?: number }) {
  * Tech screens: search or scan an item, set the quantity in a pop-up (− / +, individual pieces), then add it.
  * Nothing is added until the tech confirms the quantity.
  */
-export default function TechPicker({ items, onAdd, scanTitle, browse, browseLabel, note, max }: {
+export default function TechPicker({ items, onAdd, scanTitle, browse, browseLabel, note, max, onOtherCode }: {
   items: Item[];
   onAdd: (item: Item, qty: number) => string | null; // returns a message, or null if it couldn't be added
   scanTitle: string;
@@ -24,6 +24,7 @@ export default function TechPicker({ items, onAdd, scanTitle, browse, browseLabe
   browseLabel?: string;
   note?: (item: Item) => string;
   max?: (item: Item) => number; // most that can be added (e.g. what's left on the truck)
+  onOtherCode?: (code: string) => boolean; // non-item scans, e.g. a system barcode
 }) {
   const [search, setSearch] = useState('');
   const [scan, setScan] = useState(false);
@@ -87,7 +88,7 @@ export default function TechPicker({ items, onAdd, scanTitle, browse, browseLabe
         setScan(false);
         open(r.item, true);
         return r.item.name;
-      }} onClose={() => setScan(false)} />}
+      }} onOtherCode={onOtherCode ? (code) => { const ok = onOtherCode(code); if (ok) setScan(false); return ok; } : undefined} onClose={() => setScan(false)} />}
 
       {pending && (
         <div className="scrim" style={{ zIndex: 70, alignItems: "center" }} role="dialog" aria-modal="true" aria-label={`How many ${pending.item.name}`} onClick={() => setPending(null)}>
