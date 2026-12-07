@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { must, supabase } from './supabase';
 import { code128Bits } from './labels';
-import type { BuildComponent, Conflict, Job, JobType, Order, OrderStatus, Person, Section } from './types';
+import type { BuildComponent, Conflict, Item, Job, JobType, Order, OrderStatus, Person, Section } from './types';
 
 export const orderCode = (n: number) => `O-${String(n).padStart(4, '0')}`;
 export const jobCode = (n: number) => `JOB-${String(n).padStart(6, '0')}`;
@@ -91,7 +91,7 @@ export type OrderWithJobs = Order & { jobs: Job[] };
 
 export async function loadOrder(id: string): Promise<OrderWithJobs> {
   const r = must(await supabase.from('orders')
-    .select('*, jobs(*, job_components(component_id, section), job_items(id, item_id, qty), builds(*))')
+    .select('*, jobs(*, job_components(component_id, section), job_items(id, item_id, qty, slot), builds(*))')
     .eq('id', id).single()) as OrderWithJobs;
   r.jobs = (r.jobs ?? []).sort((a, b) => a.seq - b.seq).map((j) => ({
     ...j,
@@ -192,16 +192,19 @@ export function printHtml(html: string): Promise<void> {
 }
 
 /** Builds the label text for each job of an order. */
-export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponent>, techName: string): JobLabel[] {
+export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponent>, techName: string, itemById: (id: string) => Item | undefined): JobLabel[] {
   const sectionOrder: Section[] = ['head', 'tank', 'finish', 'brine'];
   return o.jobs.map((j) => {
     const comps = sectionOrder
       .map((s) => j.job_components?.find((c) => c.section === s))
       .map((c) => (c ? byId.get(c.component_id) : undefined))
       .filter((c): c is BuildComponent => !!c && !c.is_none);
+    const slot = (k: string) => (j.job_items ?? []).filter((x) => x.slot === k).map((x) => itemById(x.item_id)).filter((x): x is Item => !!x);
+    const main = ['water_heater', 'pump', 'bladder_tank'].flatMap(slot);
     const flags: string[] = [];
     if (j.digging) flags.push('DIG');
-    if (j.pad) flags.push(`PAD${j.pad_size_in ? ` ${j.pad_size_in}` : ''}`);
+    const pad = slot('pad')[0];
+    if (pad) flags.push(`PAD ${pad.sku ?? pad.name}`);
     if (j.wall_drill) flags.push(`WALL ${j.wall_type ?? ''} ${j.wall_hole_size_in ?? ''}"`.replace(/\s+/g, ' ').trim());
     if (comps.some((c) => c.notes) || j.notes) flags.push('SEE NOTE');
     return {
@@ -213,7 +216,7 @@ export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponen
       installDate: new Date(`${o.requested_install_date}T12:00:00`).toLocaleDateString(),
       tech: techName,
       jobType: jobTypeLabel(j.job_type),
-      codes: comps.map((c) => c.code).join(' · '),
+      codes: [...comps.map((c) => c.code), ...main.map((m) => m.sku ?? m.name)].join(' · '),
       flags,
     };
   });

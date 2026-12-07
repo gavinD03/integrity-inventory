@@ -7,6 +7,8 @@ import Scanner from '../../components/Scanner';
 import { ItemThumb } from '../../components/TechPicker';
 import { ErrorMsg } from '../../components/ui';
 
+const SLOT_NAME: Record<string, string> = { water_heater: 'Water heater', expansion_tank: 'Expansion tank', drain_pan: 'Drain pan', pump: 'Well pump', bladder_tank: 'Bladder tank', pipe1: 'Pipe 1', pipe2: 'Pipe 2', pad: 'Pad', other: '' };
+
 /** Shop: scan a job label, see its build sheet, then Build Now or Already Built. */
 export default function Shop() {
   const { itemById, settings, refresh } = useData();
@@ -110,9 +112,9 @@ export default function Shop() {
 
           {(job.job_items ?? []).length > 0 && (
             <div className="card flush">
-              <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><h2>Other items</h2></div>
+              <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><h2>Items for this job</h2></div>
               {(job.job_items ?? []).map((x) => { const it = itemById(x.item_id); return it ? (
-                <div key={x.item_id} className="pick-row" style={{ padding: '10px 16px' }}><ItemThumb item={it} size={40} /><div className="grow"><div style={{ fontWeight: 600 }}>{it.name}{x.qty !== 1 ? ` × ${x.qty}` : ''}</div><div className="small muted mono">{it.sku}</div></div></div>
+                <div key={`${x.slot}-${x.item_id}`} className="pick-row" style={{ padding: '10px 16px' }}><ItemThumb item={it} size={40} /><div className="grow"><div style={{ fontWeight: 600 }}>{it.name}{x.qty !== 1 ? ` × ${x.qty}` : ''}</div><div className="small muted">{[SLOT_NAME[x.slot ?? 'other'], it.sku].filter(Boolean).join(' · ')}</div></div></div>
               ) : null; })}
             </div>
           )}

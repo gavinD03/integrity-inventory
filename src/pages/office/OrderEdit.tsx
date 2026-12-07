@@ -6,8 +6,27 @@ import {
   activeBuild, blankJob, GOALS, JOB_TYPES, jobCode, jobConflicts, jobLabelsDocument, jobTypeLabel, labelsForOrder, loadOrder,
   orderCode, printHtml, STATUS_LABEL, useBuildBook, usePeople, type JobLabelSize, type OrderWithJobs,
 } from '../../lib/build';
-import { SECTIONS, type BuildComponent, type Job, type JobType, type OrderStatus, type Section } from '../../lib/types';
+import { SECTIONS, type BuildComponent, type Job, type JobItemSlot, type JobType, type OrderStatus, type Section } from '../../lib/types';
+
+/** Every product on a job is a real inventory item, picked into one of these slots. */
+const SLOT: Record<Exclude<JobItemSlot, 'other'>, { label: string; categories?: string[]; qty: number; qtyHint?: string }> = {
+  water_heater: { label: 'Water heater', categories: ['Water heater'], qty: 1 },
+  expansion_tank: { label: 'Expansion tank', categories: ['Water heater', 'Well'], qty: 1 },
+  drain_pan: { label: 'Drain pan', categories: ['Water heater'], qty: 1 },
+  pump: { label: 'Well pump', categories: ['Well', 'Well repair'], qty: 1 },
+  bladder_tank: { label: 'Bladder tank', categories: ['Well', 'Well repair'], qty: 1 },
+  pipe1: { label: 'Pipe 1', categories: ['Pipe'], qty: 1, qtyHint: 'Quantity in the item’s own unit (sticks or feet)' },
+  pipe2: { label: 'Pipe 2', categories: ['Pipe'], qty: 1, qtyHint: 'Quantity in the item’s own unit (sticks or feet)' },
+  pad: { label: 'Pad', qty: 1 },
+};
+const SLOTS_FOR: Record<JobType, Exclude<JobItemSlot, 'other'>[]> = {
+  treatment: ['pipe1', 'pipe2', 'pad'],
+  water_heater: ['water_heater', 'expansion_tank', 'drain_pan', 'pipe1', 'pipe2', 'pad'],
+  well_pump: ['pump', 'pipe1', 'pipe2', 'pad'],
+  bladder_tank: ['bladder_tank', 'pipe1', 'pipe2', 'pad'],
+};
 import { ErrorMsg, Field, NumInput } from '../../components/ui';
+import ItemChooser from '../../components/ItemChooser';
 
 const today = () => new Date().toLocaleDateString('en-CA');
 type Head = { customer_name: string; address: string; requested_install_date: string; notes: string };
@@ -15,7 +34,7 @@ type Head = { customer_name: string; address: string; requested_install_date: st
 export default function OrderEdit() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { me, items, itemById, isManager } = useData();
+  const { me, itemById, isManager } = useData();
   const book = useBuildBook();
   const people = usePeople();
   const [order, setOrder] = useState<OrderWithJobs | null>(null);
@@ -42,9 +61,13 @@ export default function OrderEdit() {
   const canEdit = !order || dispatchy || (me.role === 'sales' && order.created_by === me.id && order.status === 'pending');
   const techs = people.filter((p) => p.role === 'tech');
   const techName = people.find((p) => p.id === order?.tech_id)?.full_name ?? '';
-  const sortedItems = useMemo(() => [...items].sort((a, b) => a.name.localeCompare(b.name)), [items]);
 
   const setJob = (idx: number, patch: Partial<Job>) => setJobs((js) => js.map((j, i) => (i === idx ? { ...j, ...patch } : j)));
+  const setSlot = (idx: number, slot: JobItemSlot, itemId: string | null, qty: number) => setJobs((js) => js.map((j, i) => {
+    if (i !== idx) return j;
+    const rest = (j.job_items ?? []).filter((x) => x.slot !== slot);
+    return { ...j, job_items: itemId ? [...rest, { item_id: itemId, qty, slot }] : rest };
+  }));
   const pick = (idx: number, section: Section, componentId: string) => setJobs((js) => js.map((j, i) => i !== idx ? j : {
     ...j, job_components: [...(j.job_components ?? []).filter((c) => c.section !== section), ...(componentId ? [{ component_id: componentId, section }] : [])],
   }));
@@ -77,7 +100,14 @@ export default function OrderEdit() {
 
       for (const [i, j] of jobs.entries()) {
         const { id: jid, number: _n, order_id: _o, job_components, job_items, builds, ...fields } = j;
-        const data = { ...fields, seq: i + 1, goals: j.job_type === 'treatment' ? (j.goals ?? []) : null };
+        const allowed = new Set<string>([...SLOTS_FOR[j.job_type], 'other']);
+        const picked = (job_items ?? []).filter((x) => x.item_id && x.qty > 0 && allowed.has(x.slot ?? 'other'));
+        const data = {
+          ...fields, seq: i + 1, goals: j.job_type === 'treatment' ? (j.goals ?? []) : null,
+          pad: picked.some((x) => x.slot === 'pad'), pad_size_in: null,
+          pipe1_type: null, pipe1_size_in: null, pipe1_length_ft: null, pipe2_type: null, pipe2_size_in: null, pipe2_length_ft: null,
+          wh_fuel: null, wh_gallons: null, wh_drain_pan: null, wh_expansion_tank: null, pump_type: null, bladder_tank_size: null,
+        };
         const saved = jid
           ? (must(await supabase.from('jobs').update(data).eq('id', jid).select('id').single()) as { id: string })
           : (must(await supabase.from('jobs').insert({ ...data, order_id: oid }).select('id').single()) as { id: string });
@@ -86,8 +116,7 @@ export default function OrderEdit() {
         const comps = j.job_type === 'treatment' ? (job_components ?? []) : [];
         if (comps.length) must(await supabase.from('job_components').insert(comps.map((c) => ({ job_id: saved.id, component_id: c.component_id, section: c.section }))).select('job_id'));
         must(await supabase.from('job_items').delete().eq('job_id', saved.id).select('id'));
-        const extras = (job_items ?? []).filter((x) => x.item_id && x.qty > 0);
-        if (extras.length) must(await supabase.from('job_items').insert(extras.map((x) => ({ job_id: saved.id, item_id: x.item_id, qty: x.qty }))).select('id'));
+        if (picked.length) must(await supabase.from('job_items').insert(picked.map((x) => ({ job_id: saved.id, item_id: x.item_id, qty: x.qty, slot: x.slot ?? 'other' }))).select('id'));
       }
       if (!order) { nav(`/orders/${oid}`, { replace: true }); setMsg('Order saved.'); }
       else { await reload(oid); setMsg('Saved.'); }
@@ -111,7 +140,7 @@ export default function OrderEdit() {
     if (!order) return;
     let dpi = 203;
     try { dpi = Number(localStorage.getItem('iwt-label-dpi')) || 203; localStorage.setItem('iwt-job-label', labelSize); } catch { /* storage blocked */ }
-    await printHtml(jobLabelsDocument(labelsForOrder(order, byId, techName), labelSize, dpi));
+    await printHtml(jobLabelsDocument(labelsForOrder(order, byId, techName, itemById), labelSize, dpi));
     if (order.status === 'pending' || order.status === 'ready') await setStatus('printed');
   }
   async function undoBuild(buildId: string) {
@@ -194,63 +223,41 @@ export default function OrderEdit() {
                         </div>
                       </>
                     )}
-                    {j.job_type === 'water_heater' && (
+                    {SLOTS_FOR[j.job_type].map((slot) => {
+                      const cfg = SLOT[slot];
+                      const cur = (j.job_items ?? []).find((x) => x.slot === slot);
+                      return (
+                        <div key={slot} className="slot-row">
+                          <div className="slot-label">{cfg.label}</div>
+                          <ItemChooser title={cfg.label} categories={cfg.categories} value={cur?.item_id ?? null} onChange={(itemId) => setSlot(idx, slot, itemId, cur?.qty ?? cfg.qty)} />
+                          {cur && <input aria-label={`${cfg.label} quantity`} type="number" min={0} step="any" value={cur.qty} onChange={(e) => setSlot(idx, slot, cur.item_id, Number(e.target.value))} className="slot-qty" title={cfg.qtyHint} />}
+                        </div>
+                      );
+                    })}
+                    <div className="row">
+                      <label className="check"><input type="checkbox" checked={j.digging} onChange={(e) => setJob(idx, { digging: e.target.checked })} /> Digging</label>
+                      <label className="check"><input type="checkbox" checked={j.wall_drill} onChange={(e) => setJob(idx, { wall_drill: e.target.checked })} /> Wall drill</label>
+                    </div>
+                    {j.wall_drill && (
                       <div className="grid2">
-                        <Field label="Fuel" id={`j${idx}-fuel`}>
-                          <select id={`j${idx}-fuel`} value={j.wh_fuel ?? ''} onChange={(e) => setJob(idx, { wh_fuel: (e.target.value || null) as Job['wh_fuel'] })}>
-                            <option value="">—</option><option value="gas">Gas</option><option value="electric">Electric</option>
+                        <Field label="Wall type" id={`j${idx}-wt`}>
+                          <select id={`j${idx}-wt`} value={j.wall_type ?? ''} onChange={(e) => setJob(idx, { wall_type: e.target.value || null })}>
+                            <option value="">—</option>{['block', 'brick', 'stucco', 'frame/siding', 'concrete'].map((w) => <option key={w} value={w}>{w}</option>)}
                           </select>
                         </Field>
-                        <Field label="Gallons" id={`j${idx}-gal`}><NumInput id={`j${idx}-gal`} step="1" value={j.wh_gallons} onChange={(v) => setJob(idx, { wh_gallons: v })} /></Field>
-                        <label className="check"><input type="checkbox" checked={!!j.wh_drain_pan} onChange={(e) => setJob(idx, { wh_drain_pan: e.target.checked })} /> Drain pan</label>
-                        <label className="check"><input type="checkbox" checked={!!j.wh_expansion_tank} onChange={(e) => setJob(idx, { wh_expansion_tank: e.target.checked })} /> Expansion tank</label>
+                        <Field label="Hole size (in)" id={`j${idx}-wh`}><NumInput id={`j${idx}-wh`} value={j.wall_hole_size_in} onChange={(v) => setJob(idx, { wall_hole_size_in: v })} /></Field>
                       </div>
                     )}
-                    {j.job_type === 'well_pump' && <Field label="Pump type" id={`j${idx}-pump`}><input id={`j${idx}-pump`} value={j.pump_type ?? ''} onChange={(e) => setJob(idx, { pump_type: e.target.value || null })} /></Field>}
-                    {j.job_type === 'bladder_tank' && <Field label="Bladder tank size" id={`j${idx}-bt`}><input id={`j${idx}-bt`} value={j.bladder_tank_size ?? ''} onChange={(e) => setJob(idx, { bladder_tank_size: e.target.value || null })} /></Field>}
-
-                    <details>
-                      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Pipe, digging, pad, wall</summary>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 10 }}>
-                        {([1, 2] as const).map((n) => (
-                          <div key={n} className="grid3">
-                            <Field label={`Pipe ${n} type`} id={`j${idx}-p${n}t`}><input id={`j${idx}-p${n}t`} value={(j[`pipe${n}_type`] as string) ?? ''} onChange={(e) => setJob(idx, { [`pipe${n}_type`]: e.target.value || null } as Partial<Job>)} placeholder="PVC, PEX, CPVC" /></Field>
-                            <Field label="Size (in)" id={`j${idx}-p${n}s`}><input id={`j${idx}-p${n}s`} value={(j[`pipe${n}_size_in`] as string) ?? ''} onChange={(e) => setJob(idx, { [`pipe${n}_size_in`]: e.target.value || null } as Partial<Job>)} placeholder='3/4, 1, 1-1/4' /></Field>
-                            <Field label="Length (ft)" id={`j${idx}-p${n}l`}><NumInput id={`j${idx}-p${n}l`} value={j[`pipe${n}_length_ft`] as number | null} onChange={(v) => setJob(idx, { [`pipe${n}_length_ft`]: v } as Partial<Job>)} /></Field>
-                          </div>
-                        ))}
-                        <div className="row">
-                          <label className="check"><input type="checkbox" checked={j.digging} onChange={(e) => setJob(idx, { digging: e.target.checked })} /> Digging</label>
-                          <label className="check"><input type="checkbox" checked={j.pad} onChange={(e) => setJob(idx, { pad: e.target.checked })} /> Pad</label>
-                          {j.pad && <input aria-label="Pad size" value={j.pad_size_in ?? ''} onChange={(e) => setJob(idx, { pad_size_in: e.target.value || null })} placeholder="Pad size" style={{ maxWidth: 140 }} />}
-                          <label className="check"><input type="checkbox" checked={j.wall_drill} onChange={(e) => setJob(idx, { wall_drill: e.target.checked })} /> Wall drill</label>
-                        </div>
-                        {j.wall_drill && (
-                          <div className="grid2">
-                            <Field label="Wall type" id={`j${idx}-wt`}>
-                              <select id={`j${idx}-wt`} value={j.wall_type ?? ''} onChange={(e) => setJob(idx, { wall_type: e.target.value || null })}>
-                                <option value="">—</option>{['block', 'brick', 'stucco', 'frame/siding', 'concrete'].map((w) => <option key={w} value={w}>{w}</option>)}
-                              </select>
-                            </Field>
-                            <Field label="Hole size (in)" id={`j${idx}-wh`}><NumInput id={`j${idx}-wh`} value={j.wall_hole_size_in} onChange={(v) => setJob(idx, { wall_hole_size_in: v })} /></Field>
-                          </div>
-                        )}
-                      </div>
-                    </details>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      <div className="small muted">Other items from stock (pump, tank, heater, fittings kit)</div>
-                      {(j.job_items ?? []).map((x, k) => (
-                        <div key={k} className="row" style={{ flexWrap: 'nowrap' }}>
-                          <select aria-label="Item" value={x.item_id} onChange={(e) => setJob(idx, { job_items: (j.job_items ?? []).map((y, kk) => (kk === k ? { ...y, item_id: e.target.value } : y)) })}>
-                            <option value="">Pick an item…</option>
-                            {sortedItems.map((i) => <option key={i.id} value={i.id}>{i.name}{i.sku ? ` · ${i.sku}` : ''}</option>)}
-                          </select>
-                          <input aria-label="Quantity" type="number" min={1} step="any" value={x.qty} onChange={(e) => setJob(idx, { job_items: (j.job_items ?? []).map((y, kk) => (kk === k ? { ...y, qty: Number(e.target.value) } : y)) })} style={{ maxWidth: 80 }} />
-                          <button type="button" className="btn sm" aria-label="Remove item" onClick={() => setJob(idx, { job_items: (j.job_items ?? []).filter((_, kk) => kk !== k) })}>✕</button>
+                      <div className="slot-label">Other items</div>
+                      {(j.job_items ?? []).map((x, k) => x.slot !== 'other' ? null : (
+                        <div key={k} className="slot-row slot-other">
+                          <ItemChooser title="Other item" value={x.item_id || null} onChange={(itemId) => setJob(idx, { job_items: itemId ? (j.job_items ?? []).map((y, kk) => (kk === k ? { ...y, item_id: itemId } : y)) : (j.job_items ?? []).filter((_, kk) => kk !== k) })} />
+                          <input aria-label="Quantity" type="number" min={0} step="any" value={x.qty} onChange={(e) => setJob(idx, { job_items: (j.job_items ?? []).map((y, kk) => (kk === k ? { ...y, qty: Number(e.target.value) } : y)) })} className="slot-qty" />
                         </div>
                       ))}
-                      <div><button type="button" className="btn sm" onClick={() => setJob(idx, { job_items: [...(j.job_items ?? []), { item_id: '', qty: 1 }] })}>+ Item</button></div>
+                      <div><button type="button" className="btn sm" onClick={() => setJob(idx, { job_items: [...(j.job_items ?? []), { item_id: '', qty: 1, slot: 'other' }] })}>+ Item from stock</button></div>
                     </div>
                     <Field label="Job notes (prints SEE NOTE)" id={`j${idx}-notes`}><input id={`j${idx}-notes`} value={j.notes ?? ''} onChange={(e) => setJob(idx, { notes: e.target.value || null })} /></Field>
                   </fieldset>

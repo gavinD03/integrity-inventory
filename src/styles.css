@@ -239,3 +239,12 @@ html, body { overflow-x: hidden; }
 .tech-tile { background: linear-gradient(160deg, #f2a33a, #d9731b); width: 64px; height: 64px; border-radius: 16px; }
 .tech-tile .hs-glyph { width: 32px; height: 32px; }
 .pill.dark-pill { background: var(--dark); color: var(--on-dark); }
+
+/* Inventory item picker fields (order form) */
+.item-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 10px; border: 1px solid var(--field); border-radius: 10px; background: var(--surface); font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.item-field:disabled { cursor: default; opacity: .7; }
+.slot-row { display: grid; grid-template-columns: 130px 1fr auto; gap: 10px; align-items: center; }
+.slot-label { font-weight: 600; font-size: 14px; }
+.slot-qty { width: 84px; text-align: right; }
+@media (max-width: 560px) { .slot-row { grid-template-columns: 1fr auto; } .slot-row .slot-label { grid-column: 1 / -1; } }
+.slot-row.slot-other { grid-template-columns: 1fr auto; }

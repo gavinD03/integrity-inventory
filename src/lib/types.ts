@@ -252,6 +252,7 @@ export interface Conflict { component_a: string; component_b: string; note: stri
 
 export type OrderStatus = 'pending' | 'ready' | 'printed' | 'built' | 'installed' | 'cancelled';
 export type JobType = 'treatment' | 'water_heater' | 'well_pump' | 'bladder_tank';
+export type JobItemSlot = 'water_heater' | 'expansion_tank' | 'drain_pan' | 'pump' | 'bladder_tank' | 'pipe1' | 'pipe2' | 'pad' | 'other';
 
 export interface Order {
   id: string;
@@ -281,7 +282,7 @@ export interface Job {
   pump_type: string | null; bladder_tank_size: string | null;
   notes: string | null;
   job_components?: { component_id: string; section: Section }[];
-  job_items?: { id?: string; item_id: string; qty: number }[];
+  job_items?: { id?: string; item_id: string; qty: number; slot?: JobItemSlot }[];
   builds?: Build[];
 }
 
