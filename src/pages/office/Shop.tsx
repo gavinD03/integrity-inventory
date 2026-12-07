@@ -100,8 +100,8 @@ export default function Shop() {
                     <span className={`pill ${p.action === 'verify' ? 'grey' : p.action === 'remove' ? 'amber' : 'ok'}`} style={{ minWidth: 64, textAlign: 'center' }}>{ACTION_LABEL[p.action]}</span>
                     {it && <ItemThumb item={it} size={40} />}
                     <div className="grow">
-                      <div style={{ fontWeight: 600 }}>{p.action === 'verify' ? (p.label || p.spec || '—') : (it?.name ?? '—')}{p.qty !== 1 ? ` × ${p.qty}` : ''}</div>
-                      <div className="small muted">{[it?.sku, p.action === 'verify' ? (p.label ? p.spec : 'check only') : p.spec, back ? `${back.name} back to stock` : null].filter(Boolean).join(' · ')}</div>
+                      <div style={{ fontWeight: 600 }}>{it?.name ?? p.label ?? p.spec ?? '—'}{p.qty !== 1 ? ` × ${p.qty}` : ''}</div>
+                      <div className="small muted">{[it?.sku, p.action === 'verify' ? [p.spec, 'check only'].filter(Boolean).join(' · ') : p.spec, back ? `${back.name} back to stock` : null].filter(Boolean).join(' · ')}</div>
                     </div>
                   </div>
                 );

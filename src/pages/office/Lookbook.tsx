@@ -81,8 +81,8 @@ export default function Lookbook() {
                         <span className={`pill ${p.action === 'verify' ? 'grey' : p.action === 'remove' ? 'amber' : 'ok'}`} style={{ minWidth: 64, textAlign: 'center' }}>{ACTION_LABEL[p.action]}</span>
                         {it && <ItemThumb item={it} size={40} />}
                         <div className="grow">
-                          <div style={{ fontWeight: 600 }}>{p.action === 'verify' ? (p.label || p.spec || '—') : (it?.name ?? '—')}{p.qty !== 1 ? ` × ${p.qty}` : ''}</div>
-                          <div className="small muted">{[it?.sku, p.action === 'verify' ? (p.label ? p.spec : null) : p.spec, back ? `replaces ${back.name}` : null].filter(Boolean).join(' · ')}</div>
+                          <div style={{ fontWeight: 600 }}>{it?.name ?? p.label ?? p.spec ?? '—'}{p.qty !== 1 ? ` × ${p.qty}` : ''}</div>
+                          <div className="small muted">{[it?.sku, p.action === 'verify' && !it && p.label ? null : p.spec, back ? `replaces ${back.name}` : null].filter(Boolean).join(' · ')}</div>
                         </div>
                       </div>
                     );

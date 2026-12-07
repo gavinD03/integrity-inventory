@@ -62,7 +62,7 @@ export default function BuildBook() {
     if (!/^[A-Z0-9][A-Z0-9-]*$/.test(code)) { setError('Code: letters, numbers and dashes only (e.g. H1-10).'); return; }
     if (!draft.name.trim()) { setError('Give it a name.'); return; }
     for (const p of draft.component_parts ?? []) {
-      if (p.action === 'verify' && !p.label?.trim()) { setError(`Line ${p.line_no}: say what to verify.`); return; }
+      if (p.action === 'verify' && !p.item_id && !p.label?.trim()) { setError(`Line ${p.line_no}: pick the part to verify.`); return; }
       if ((p.action === 'add' || p.action === 'remove' || p.action === 'swap') && !p.item_id) { setError(`Line ${p.line_no}: pick the part from stock.`); return; }
       if (p.action === 'swap' && !p.returns_item_id) { setError(`Line ${p.line_no}: a swap needs the part that goes back to stock.`); return; }
       if (!(p.qty > 0)) { setError(`Line ${p.line_no}: quantity must be more than 0.`); return; }
@@ -79,7 +79,7 @@ export default function BuildBook() {
       must(await supabase.from('component_parts').delete().eq('component_id', id).select('id'));
       const parts = (draft.component_parts ?? []).map((p, i) => ({
         component_id: id, line_no: i + 1, action: p.action, label: p.action === 'verify' ? (p.label?.trim() || null) : null,
-        item_id: p.action === 'verify' ? null : (p.item_id || null), returns_item_id: p.action === 'swap' ? p.returns_item_id : null,
+        item_id: p.item_id || null, returns_item_id: p.action === 'swap' ? p.returns_item_id : null,
         spec: p.spec?.trim() || null, qty: p.qty,
       }));
       if (parts.length) must(await supabase.from('component_parts').insert(parts).select('id'));
@@ -201,7 +201,10 @@ export default function BuildBook() {
                           </td>
                           <td>
                             {p.action === 'verify' ? (
-                              <input aria-label={`Line ${idx + 1} what to verify`} value={p.label ?? ''} onChange={(e) => setPart(idx, { label: e.target.value })} placeholder="What to check, e.g. Injector" style={{ width: '100%', minWidth: 0 }} />
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <ItemChooser title={`Line ${idx + 1}: part to verify`} value={p.item_id} onChange={(id) => setPart(idx, { item_id: id })} placeholder="Search stock for the part to verify…" />
+                                <span className="small muted">Check only. Never changes stock.</span>
+                              </div>
                             ) : (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                                 <ItemChooser title={`Line ${idx + 1} part`} value={p.item_id} onChange={(id) => setPart(idx, { item_id: id })} placeholder={p.action === 'remove' ? 'Part that goes back to stock…' : 'Search stock…'} />
@@ -226,7 +229,7 @@ export default function BuildBook() {
                     </tbody>
                   </table>
                 </div>
-                <div className="small muted" style={{ padding: '10px 16px' }}>Verify: a checklist line for parts already inside the base (never touches stock). Add: takes the part from your supplies. Swap: takes the part and puts the one you took out back on the shelf. Remove: puts the part back.</div>
+                <div className="small muted" style={{ padding: '10px 16px' }}>Verify: a part already inside the base; shown to the shop with its part number, but never changes stock. Add: takes the part from your supplies. Swap: takes the part and puts the one you took out back on the shelf. Remove: puts the part back.</div>
               </div>
 
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
