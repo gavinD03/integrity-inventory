@@ -142,6 +142,8 @@ export interface JobLabel {
   flags: string[];     // DIG, PAD 3x3, WALL brick 1.5", SEE NOTE
   /** Parts to pull for this job (4×6 only): name, SKU (barcode) and quantity. */
   parts?: { name: string; sku: string | null; qty: number }[];
+  /** The same parts split by where they go: each build page, then install parts, then other items. */
+  groups?: { title: string; parts: { name: string; sku: string | null; qty: number }[]; empty?: string }[];
   /** Order, job, system and build-page notes, printed in full on the 4×6. */
   notes?: string[];
   /** The system's own code when the job uses one: the 4×6 barcode (same on every order). */
@@ -214,7 +216,12 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
     <table class="parts">
       <colgroup><col style="width:0.42in"><col><col style="width:1.25in"></colgroup>
       <thead><tr><th colspan="3" class="ctx">${esc(l.order)} · Job ${esc(l.seqText)} · ${esc(l.customer)}</th></tr><tr><th class="q">Qty</th><th>Part</th><th>SKU</th></tr></thead>
-      <tbody>${(l.parts ?? []).map((p) => `<tr><td class="q">${Number(p.qty.toFixed(2))}</td><td class="nm">${esc(p.name)}</td><td class="sku">${esc(p.sku ?? 'NO SKU')}</td></tr>`).join('') || '<tr><td colspan="3" class="none">No parts picked for this job.</td></tr>'}</tbody>
+      <tbody>${(() => {
+        const row = (p: { name: string; sku: string | null; qty: number }) => `<tr><td class="q">${Number(p.qty.toFixed(2))}</td><td class="nm">${esc(p.name)}</td><td class="sku">${esc(p.sku ?? 'NO SKU')}</td></tr>`;
+        const groups = l.groups ?? [{ title: '', parts: l.parts ?? [] }];
+        const html = groups.map((g) => `${g.title ? `<tr class="grp"><td colspan="3">${esc(g.title)}</td></tr>` : ''}${g.parts.map(row).join('')}${!g.parts.length && g.empty ? `<tr><td></td><td colspan="2" class="empty">${esc(g.empty)}</td></tr>` : ''}`).join('');
+        return html || '<tr><td colspan="3" class="none">No parts picked for this job.</td></tr>';
+      })()}</tbody>
     </table>
   </section>`).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><title>Job labels</title><style>
@@ -242,6 +249,9 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
         .bars { display: block; fill: #000; height: 0.34in; margin: 0 auto; }
     .parts td.sku { font: 700 8pt 'Courier New', monospace; word-break: break-all; }
     .none { font-style: italic; text-align: center; }
+    .parts tr.grp td { background: #000; color: #fff; font-weight: 800; font-size: 9pt; text-transform: uppercase; letter-spacing: 0.02em; padding: 2px 5px; border-bottom: 0; }
+    .parts tr.grp { break-after: avoid; page-break-after: avoid; }
+    .parts td.empty { font-size: 8.5pt; font-style: italic; }
     .jobbar { text-align: center; } .jobbar .bars { height: 0.6in; } .jbcode { font: 700 8.5pt 'Courier New', monospace; margin-top: 1px; }
   </style></head><body>${body}</body></html>`;
 }
@@ -306,6 +316,29 @@ export function printHtml(html: string): Promise<void> {
 }
 
 /** Builds the label text for each job of an order. */
+const SECTION_NAME: Record<Section, string> = { head: 'Head', tank: 'Tank', finish: 'Finish', brine: 'Brine' };
+
+/** Label parts in sections: each page's pulled parts (base unit, add, swap), then the job's install parts, then other items. */
+function labelGroups(j: Job, comps: BuildComponent[], itemById: (id: string) => Item | undefined): NonNullable<JobLabel['groups']> {
+  const line = (id: string, qty: number) => { const it = itemById(id); return { name: it?.name ?? 'Unknown item', sku: it?.sku ?? null, qty }; };
+  const merge = (pairs: [string | null | undefined, number][]) => {
+    const m = new Map<string, number>();
+    for (const [id, q] of pairs) if (id && q > 0) m.set(id, (m.get(id) ?? 0) + q);
+    return [...m].map(([id, q]) => line(id, q));
+  };
+  const groups: NonNullable<JobLabel['groups']> = comps.map((c) => {
+    const parts = merge([[c.base_item_id, Number(c.base_qty ?? 1)], ...(c.component_parts ?? []).filter((p) => p.action === 'add' || p.action === 'swap').map((p) => [p.item_id, Number(p.qty)] as [string | null, number])]);
+    const checks = (c.component_parts ?? []).filter((p) => p.action === 'verify').length;
+    return { title: `${SECTION_NAME[c.section]}: ${c.code}${c.name ? ` · ${c.name}` : ''}`, parts, empty: parts.length ? undefined : checks ? `Nothing to pull: all ${checks} lines are Verify (check only)` : 'Nothing to pull' };
+  });
+  const items = j.job_items ?? [];
+  const install = merge(items.filter((x) => (x.slot ?? 'other') !== 'other').map((x) => [x.item_id, Number(x.qty)]));
+  const other = merge(items.filter((x) => (x.slot ?? 'other') === 'other').map((x) => [x.item_id, Number(x.qty)]));
+  if (install.length) groups.push({ title: 'Install parts', parts: install });
+  if (other.length) groups.push({ title: 'Other items', parts: other });
+  return groups;
+}
+
 export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponent>, techName: string, itemById: (id: string) => Item | undefined, systemOf?: (id: string) => Pick<BuildSystem, 'code' | 'notes'> | undefined): JobLabel[] {
   const sectionOrder: Section[] = ['head', 'tank', 'finish', 'brine'];
   return o.jobs.map((j) => {
@@ -336,6 +369,7 @@ export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponen
       flags,
       pages: comps.map(compLabel),
       parts: jobPullParts(j, byId, itemById),
+      groups: labelGroups(j, comps, itemById),
       notes: [o.notes, j.notes, sys?.notes ? `${sys.code}: ${sys.notes}` : null, ...comps.filter((c) => c.notes).map((c) => `${c.code}: ${c.notes}`)].filter((n): n is string => !!n && !!n.trim()),
     };
   });
