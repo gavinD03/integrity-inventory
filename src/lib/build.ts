@@ -216,12 +216,13 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
     <table class="parts">
       <colgroup><col style="width:0.42in"><col><col style="width:1.25in"></colgroup>
       <thead><tr><th colspan="3" class="ctx">${esc(l.order)} · Job ${esc(l.seqText)} · ${esc(l.customer)}</th></tr><tr><th class="q">Qty</th><th>Part</th><th>SKU</th></tr></thead>
-      <tbody>${(() => {
+      ${(() => {
         const row = (p: { name: string; sku: string | null; qty: number }) => `<tr><td class="q">${Number(p.qty.toFixed(2))}</td><td class="nm">${esc(p.name)}</td><td class="sku">${esc(p.sku ?? 'NO SKU')}</td></tr>`;
         const groups = l.groups ?? [{ title: '', parts: l.parts ?? [] }];
-        const html = groups.map((g) => `${g.title ? `<tr class="grp"><td colspan="3">${esc(g.title)}</td></tr>` : ''}${g.parts.map(row).join('')}${!g.parts.length && g.empty ? `<tr><td></td><td colspan="2" class="empty">${esc(g.empty)}</td></tr>` : ''}`).join('');
-        return html || '<tr><td colspan="3" class="none">No parts picked for this job.</td></tr>';
-      })()}</tbody>
+        // One <tbody> per section so a section stays on one label when it fits.
+        const html = groups.map((g, gi) => `<tbody class="g">${gi > 0 ? '<tr class="gap"><td colspan="3"></td></tr>' : ''}${g.title ? `<tr class="grp"><td colspan="3">${esc(g.title)}</td></tr>` : ''}${g.parts.map(row).join('')}${!g.parts.length && g.empty ? `<tr><td></td><td colspan="2" class="empty">${esc(g.empty)}</td></tr>` : ''}</tbody>`).join('');
+        return html || '<tbody><tr><td colspan="3" class="none">No parts picked for this job.</td></tr></tbody>';
+      })()}
     </table>
   </section>`).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><title>Job labels</title><style>
@@ -251,6 +252,8 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
     .none { font-style: italic; text-align: center; }
     .parts tr.grp td { background: #000; color: #fff; font-weight: 800; font-size: 9pt; text-transform: uppercase; letter-spacing: 0.02em; padding: 2px 5px; border-bottom: 0; }
     .parts tr.grp { break-after: avoid; page-break-after: avoid; }
+    .parts tbody.g { break-inside: avoid; page-break-inside: avoid; }
+    .parts tr.gap td { height: 0.14in; padding: 0; border: 0; } .parts tr.gap { break-after: avoid; page-break-after: avoid; }
     .parts td.empty { font-size: 8.5pt; font-style: italic; }
     .jobbar { text-align: center; } .jobbar .bars { height: 0.6in; } .jbcode { font: 700 8.5pt 'Courier New', monospace; margin-top: 1px; }
   </style></head><body>${body}</body></html>`;
