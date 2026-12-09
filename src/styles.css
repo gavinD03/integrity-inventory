@@ -271,3 +271,10 @@ html, body { overflow-x: hidden; }
 }
 .analytics .tbl table { min-width: 0; width: 100%; }
 .analytics .tbl td, .analytics .tbl th { padding-left: 10px; padding-right: 10px; }
+.price-flag { border: 2px solid var(--warn); background: var(--warn-soft); color: var(--warn); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.price-flag-head { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.price-flag-icon { flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--warn); color: #fff; font-weight: 800; display: grid; place-items: center; font-size: 18px; }
+.price-flag-title { font-weight: 800; font-size: 16px; }
+.price-flag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.price-flag-item { display: inline-flex; gap: 8px; align-items: baseline; background: #fff; border: 1px solid #e7b9a3; border-radius: 8px; padding: 4px 8px; color: var(--ink); text-decoration: none; font-size: 13px; }
+.price-flag-item:hover { border-color: var(--warn); }

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { must, supabase } from '../lib/supabase';
-import { JOB_TYPES, jobConflicts, SLOT, SLOTS_FOR } from '../lib/build';
+import { JOB_TYPES, jobConflicts, SLOT, SLOTS_FOR, systemCost } from '../lib/build';
+import { useData } from '../lib/data';
+import { money } from '../lib/format';
 import { SECTIONS, type BuildComponent, type BuildSystem, type Conflict, type JobItemSlot, type JobType, type Section } from '../lib/types';
 import ItemChooser from './ItemChooser';
 import { ErrorMsg } from './ui';
@@ -37,6 +39,8 @@ export default function SystemEditor({ system, components, conflicts, onSaved }:
   const others = d.system_items.map((x, k) => ({ x, k })).filter(({ x }) => slotOf(x) === 'other');
   const warn = treatment ? jobConflicts(d.system_components.map((c) => c.component_id), conflicts, byId) : [];
   const changed = JSON.stringify(d) !== JSON.stringify(system);
+  const { itemById } = useData();
+  const cost = systemCost({ system_components: treatment ? d.system_components : [], system_items: d.system_items.filter((x) => x.item_id) }, byId, itemById);
 
   async function save() {
     const code = d.code.trim().toUpperCase();
@@ -123,6 +127,17 @@ export default function SystemEditor({ system, components, conflicts, onSaved }:
           </div>
         ))}
         <div><button type="button" className="btn sm" onClick={() => setD({ ...d, system_items: [...d.system_items, { item_id: '', qty: 1, slot: 'other' }] })}>+ Item from stock</button></div>
+      </div>
+
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
+          <h2>System cost</h2>
+          <span className="mono" style={{ fontSize: 24, fontWeight: 700 }}>{money(cost.total, true)}</span>
+        </div>
+        <div className="small muted">Every part listed, at today’s prices: pulled from stock {money(cost.pulled, true)} + Verify parts {money(cost.verify, true)}. Verify parts on a prebuilt valve are usually already in the valve’s price, so the pulled figure is what this system actually costs you in stock.</div>
+        {cost.missing.length > 0 && (
+          <div className="err small"><b>{cost.missing.length} part{cost.missing.length === 1 ? '' : 's'} with no price, so this cost is too low:</b> {cost.missing.map((id) => itemById(id)?.name ?? 'Unknown').join(', ')}</div>
+        )}
       </div>
 
       <div className="card row" style={{ justifyContent: 'flex-end' }}>

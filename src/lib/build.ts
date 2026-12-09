@@ -402,3 +402,32 @@ export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponen
     };
   });
 }
+
+/**
+ * What a system's listed parts are worth at today's prices:
+ *   pulled = base units, add and swap parts, and the system's own items (what comes out of stock)
+ *   verify = Verify parts (checked, not pulled; often already inside a prebuilt valve's price)
+ *   total  = pulled + verify. Remove lines aren't parts of the system, so they don't count.
+ * missing = parts with no price, so the total runs low until they're priced.
+ */
+export function systemCost(sys: Pick<BuildSystem, 'system_components' | 'system_items'>, byId: Map<string, BuildComponent>, itemById: (id: string) => Item | undefined) {
+  let pulled = 0; let verify = 0;
+  const missing = new Set<string>();
+  const add = (id: string | null | undefined, q: number, kind: 'pulled' | 'verify') => {
+    if (!id || !(q > 0)) return;
+    const c = Number(itemById(id)?.unit_cost) || 0;
+    if (c <= 0) { missing.add(id); return; }
+    if (kind === 'pulled') pulled += c * q; else verify += c * q;
+  };
+  for (const sc of sys.system_components) {
+    const c = byId.get(sc.component_id);
+    if (!c || c.is_none) continue;
+    add(c.base_item_id, Number(c.base_qty ?? 1), 'pulled');
+    for (const p of c.component_parts ?? []) {
+      if (p.action === 'add' || p.action === 'swap') add(p.item_id, Number(p.qty), 'pulled');
+      else if (p.action === 'verify') add(p.item_id, Number(p.qty), 'verify');
+    }
+  }
+  for (const x of sys.system_items) add(x.item_id, Number(x.qty), 'pulled');
+  return { pulled, verify, total: pulled + verify, missing: [...missing] };
+}

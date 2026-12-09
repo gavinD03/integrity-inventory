@@ -1,11 +1,13 @@
 // Inventory analytics from the ticket ledger. Pure functions so they can be tested.
 //
 // Buckets (pieces, signed):
-//   out      = left the warehouse: loads to trucks and shop builds, minus returns to the warehouse
-//   used     = installed: job usage from trucks and shop builds
-//   received = deliveries into stock
-//   adjust   = count corrections (negative = shrink / loss, positive = found)
+//   purchased = deliveries received (moved in)
+//   loaded    = loaded onto trucks, minus returns from trucks
+//   sold      = used on jobs: closed jobs and shop builds
+//   out       = everything that left the warehouse: loads + shop builds − returns (for turnover, trends, dead stock)
+//   adjust    = count corrections (negative = shrink / loss, positive = found)
 // A reversal counts as the negative of the ticket it reverses. Pending or cancelled tickets don't count.
+// Each piece carries the cost recorded when it moved (what was paid / its purchase price).
 
 export type LedgerTicket = {
   id: string;
@@ -15,11 +17,11 @@ export type LedgerTicket = {
   from_location_id: string | null;
   to_location_id: string | null;
   reverses_ticket_id: string | null;
-  ticket_lines: { item_id: string; qty: number }[];
+  ticket_lines: { item_id: string; qty: number; unit_cost?: number | null }[];
 };
 
-export type Bucket = 'out' | 'used' | 'received' | 'adjust';
-export type Movement = { item_id: string; at: Date; bucket: Bucket; qty: number };
+export type Bucket = 'purchased' | 'loaded' | 'sold' | 'out' | 'adjust';
+export type Movement = { item_id: string; at: Date; bucket: Bucket; qty: number; cost: number | null };
 
 export function movements(tickets: LedgerTicket[]): Movement[] {
   const byId = new Map(tickets.map((t) => [t.id, t]));
@@ -38,16 +40,27 @@ export function movements(tickets: LedgerTicket[]): Movement[] {
     for (const l of t.ticket_lines ?? []) {
       const q = Number(l.qty) * sign;
       if (!q) continue;
-      const push = (bucket: Bucket, qty: number) => out.push({ item_id: l.item_id, at, bucket, qty });
-      if (type === 'load') push('out', q);
-      else if (type === 'build') { push('out', q); push('used', q); }
-      else if (type === 'return') push('out', -q);
-      else if (type === 'job') push('used', q);
-      else if (type === 'receive') push('received', q);
+      const cost = l.unit_cost != null && Number(l.unit_cost) > 0 ? Number(l.unit_cost) : null;
+      const push = (bucket: Bucket, qty: number) => out.push({ item_id: l.item_id, at, bucket, qty, cost });
+      if (type === 'load') { push('loaded', q); push('out', q); }
+      else if (type === 'build') { push('out', q); push('sold', q); }
+      else if (type === 'return') {
+        if (src.from_location_id) { push('loaded', -q); push('out', -q); } // back from a truck
+        else { push('out', -q); push('sold', -q); }                         // swapped-out part back from a shop build
+      }
+      else if (type === 'job') push('sold', q);
+      else if (type === 'receive') push('purchased', q);
       else if (type === 'adjust') push('adjust', src.to_location_id ? q : -q);
     }
   }
   return out;
+}
+
+/** Dollar value of a movement: the cost recorded when it moved, else today's price (estimated), else nothing. */
+export function valueOf(m: Movement, current: (id: string) => number): { value: number; priced: 'paid' | 'estimated' | 'none' } {
+  if (m.cost != null) return { value: m.qty * m.cost, priced: 'paid' };
+  const c = current(m.item_id);
+  return c > 0 ? { value: m.qty * c, priced: 'estimated' } : { value: 0, priced: 'none' };
 }
 
 export const DAY = 86_400_000;
@@ -79,13 +92,33 @@ export function periods(kind: 'month' | 'week', n: number, now = new Date()): Pe
   return list;
 }
 
-/** Sum of a bucket per period, in pieces and in dollars (at each item's current cost). */
+/** Sum of a bucket per period, in pieces and dollars (recorded cost), with pieces that had no price. */
 export function series(moves: Movement[], ps: Period[], bucket: Bucket, cost: (id: string) => number) {
   return ps.map((p) => {
-    let units = 0; let value = 0;
-    for (const m of moves) if (m.bucket === bucket && m.at >= p.start && m.at < p.end) { units += m.qty; value += m.qty * cost(m.item_id); }
-    return { ...p, units, value };
+    let units = 0; let value = 0; let unpriced = 0; let estimated = 0;
+    for (const m of moves) if (m.bucket === bucket && m.at >= p.start && m.at < p.end) {
+      const v = valueOf(m, cost);
+      units += m.qty; value += v.value;
+      if (v.priced === 'none') unpriced += m.qty; else if (v.priced === 'estimated') estimated += m.qty;
+    }
+    return { ...p, units, value, unpriced, estimated };
   });
+}
+
+/** Totals of a bucket inside [from, to): pieces, dollars and how many pieces had no price. */
+export function totals(moves: Movement[], bucket: Bucket, from: Date, to: Date, cost: (id: string) => number) {
+  let units = 0; let value = 0; let unpriced = 0;
+  for (const m of moves) if (m.bucket === bucket && m.at >= from && m.at < to) {
+    const v = valueOf(m, cost); units += m.qty; value += v.value; if (v.priced === 'none') unpriced += m.qty;
+  }
+  return { u: units, v: value, unpriced };
+}
+
+/** Dollars per item for a bucket inside [from, to), at recorded cost. */
+export function valuePerItem(moves: Movement[], bucket: Bucket, from: Date, to: Date, cost: (id: string) => number): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const x of moves) if (x.bucket === bucket && x.at >= from && x.at < to) m.set(x.item_id, (m.get(x.item_id) ?? 0) + valueOf(x, cost).value);
+  return m;
 }
 
 /** Per-item totals of a bucket inside [from, to). */
@@ -124,9 +157,9 @@ export type DayPoint = { day: Date; warehouse: number; total: number; spentCum: 
  * Day-by-day dollar values from `start` to today:
  *   warehouse = value sitting in the warehouse at the end of that day
  *   total     = value of everything the company owns (warehouse + trucks)
- *   spent     = value received that day; spentCum = running total since `start`
- * Values are rebuilt backwards from what's on hand now, so the last point always matches today's real stock.
- * Everything is priced at each item's current cost.
+ *   spent     = value received that day, at what was paid; spentCum = running total since `start`
+ * Warehouse and total are at today's price, rebuilt backwards from what's on hand now,
+ * so the last point always matches today's real stock.
  */
 export function dailyValues(
   tickets: LedgerTicket[], warehouseId: string | undefined, start: Date, now: Date,
@@ -144,11 +177,11 @@ export function dailyValues(
       if (t.from_location_id === warehouseId && warehouseId) d.wh -= v;
       if (t.to_location_id && !t.from_location_id) d.tot += v;
       if (t.from_location_id && !t.to_location_id) d.tot -= v;
-      if (t.type === 'receive') d.spent += v;
+      if (t.type === 'receive') d.spent += Number(l.qty) * (Number(l.unit_cost) > 0 ? Number(l.unit_cost) : cost(l.item_id));
       if (t.type === 'reverse' && !t.to_location_id && t.from_location_id === warehouseId) {
-        // A reversed delivery takes the spend back out.
+        // A reversed delivery takes the spend back out, at what was paid.
         const orig = tickets.find((x) => x.id === t.reverses_ticket_id);
-        if (orig?.type === 'receive') d.spent -= v;
+        if (orig?.type === 'receive') d.spent -= Number(l.qty) * (Number(l.unit_cost) > 0 ? Number(l.unit_cost) : cost(l.item_id));
       }
     }
     delta.set(k, d);

@@ -21,9 +21,11 @@ describe('movements', () => {
     const all = new Date('2026-01-01'); const end = new Date('2027-01-01');
     expect(perItem(m, 'out', all, end).get('a')).toBe(8);
     expect(perItem(m, 'out', all, end).get('b')).toBe(1);
-    expect(perItem(m, 'used', all, end).get('a')).toBe(3);
-    expect(perItem(m, 'used', all, end).get('b')).toBe(1);
-    expect(perItem(m, 'received', all, end).get('a')).toBe(50);
+    expect(perItem(m, 'loaded', all, end).get('a')).toBe(8);
+    expect(perItem(m, 'loaded', all, end).get('b')).toBeUndefined();
+    expect(perItem(m, 'sold', all, end).get('a')).toBe(3);
+    expect(perItem(m, 'sold', all, end).get('b')).toBe(1);
+    expect(perItem(m, 'purchased', all, end).get('a')).toBe(50);
     expect(perItem(m, 'adjust', all, end).get('a')).toBe(-4);
     expect(perItem(m, 'adjust', all, end).get('b')).toBe(1);
   });
@@ -38,11 +40,15 @@ describe('movements', () => {
 });
 
 describe('series and trends', () => {
-  it('sums per month in pieces and dollars', () => {
-    const m = movements([T('1', 'load', '2026-11-03T12:00:00Z', [['a', 10]]), T('2', 'load', '2026-12-03T12:00:00Z', [['a', 4]])]);
-    const s = series(m, periods('month', 2, new Date('2026-12-15T12:00:00')), 'out', () => 2.5);
+  it('sums per month in pieces and dollars, preferring the cost recorded when it moved', () => {
+    const tk = [T('1', 'load', '2026-11-03T12:00:00Z', [['a', 10]]), T('2', 'load', '2026-12-03T12:00:00Z', [['a', 4]])];
+    tk[0].ticket_lines[0].unit_cost = 3; // paid $3 then; today it's $2.50
+    const s = series(movements(tk), periods('month', 2, new Date('2026-12-15T12:00:00')), 'loaded', () => 2.5);
     expect(s.map((x) => x.units)).toEqual([10, 4]);
-    expect(s.map((x) => x.value)).toEqual([25, 10]);
+    expect(s.map((x) => x.value)).toEqual([30, 10]);
+    expect(s.map((x) => x.estimated)).toEqual([0, 4]);
+    const none = series(movements(tk), periods('month', 2, new Date('2026-12-15T12:00:00')), 'loaded', () => 0);
+    expect(none.map((x) => x.unpriced)).toEqual([0, 4]);
   });
 
   it('finds rising and falling items against the previous window', () => {
@@ -61,6 +67,7 @@ describe('series and trends', () => {
 import { dailyValues, monthlySpend } from './analytics';
 describe('dailyValues', () => {
   it('rebuilds history backwards so today matches what is on hand', () => {
+    // spend at recorded cost: none recorded here, so today's $10 is used
     const tk: LedgerTicket[] = [
       T('r', 'receive', '2026-11-01T15:00:00', [['a', 10]], { from_location_id: null, to_location_id: 'w' }),
       T('l', 'load', '2026-11-02T15:00:00', [['a', 4]], { from_location_id: 'w', to_location_id: 't' }),

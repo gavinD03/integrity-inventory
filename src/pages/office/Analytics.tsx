@@ -6,7 +6,8 @@ import { useOrders } from '../../lib/orders';
 import { minMax } from '../../lib/calc';
 import { readiness } from '../../lib/readiness';
 import { money } from '../../lib/format';
-import { DAY, dailyValues, monthlySpend, movements, pctChange, perItem, periods, series, trends, type LedgerTicket, type Trend } from '../../lib/analytics';
+import { DAY, dailyValues, monthlySpend, movements, pctChange, perItem, periods, series, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
+import { systemCost, useBuildBook } from '../../lib/build';
 import StockChart from '../../components/StockChart';
 import { ErrorMsg } from '../../components/ui';
 
@@ -29,13 +30,15 @@ export default function Analytics() {
   const [win, setWin] = useState<Window>(30);
   const [grain, setGrain] = useState<Grain>('month');
   const [metric, setMetric] = useState<'value' | 'units'>('value');
+  const [show, setShow] = useState({ purchased: true, loaded: true, sold: true });
+  const book = useBuildBook();
 
   useEffect(() => {
     (async () => {
       const all: LedgerTicket[] = [];
       for (let from = 0; ; from += 1000) {
         const { data, error: e } = await supabase.from('tickets')
-          .select('id, type, status, created_at, from_location_id, to_location_id, reverses_ticket_id, ticket_lines(item_id, qty)')
+          .select('id, type, status, created_at, from_location_id, to_location_id, reverses_ticket_id, ticket_lines(item_id, qty, unit_cost)')
           .order('created_at').range(from, from + 999);
         if (e) { setError(e.message); break; }
         all.push(...((data ?? []) as LedgerTicket[]));
@@ -55,15 +58,13 @@ export default function Analytics() {
   const k = useMemo(() => {
     const curFrom = new Date(now.getTime() - win * DAY);
     const prevFrom = new Date(now.getTime() - 2 * win * DAY);
-    const sum = (bucket: 'out' | 'used' | 'received' | 'adjust', from: Date, to: Date) => {
-      let u = 0; let v = 0;
-      for (const [id, q] of perItem(moves, bucket, from, to)) { u += q; v += q * cost(id); }
-      return { u, v };
-    };
-    const out = sum('out', curFrom, now); const outPrev = sum('out', prevFrom, curFrom);
-    const rec = sum('received', curFrom, now); const recPrev = sum('received', prevFrom, curFrom);
-    const used = sum('used', curFrom, now);
-    const adj = sum('adjust', curFrom, now);
+    const T = (bucket: 'purchased' | 'loaded' | 'sold' | 'out' | 'adjust', from: Date, to: Date) => totals(moves, bucket, from, to, cost);
+    const out = T('out', curFrom, now);
+    const loaded = T('loaded', curFrom, now); const loadedPrev = T('loaded', prevFrom, curFrom);
+    const rec = T('purchased', curFrom, now); const recPrev = T('purchased', prevFrom, curFrom);
+    const used = T('sold', curFrom, now); const usedPrev = T('sold', prevFrom, curFrom);
+    const adj = T('adjust', curFrom, now);
+    const unpricedMoved = out.unpriced + rec.unpriced + used.unpriced + loaded.unpriced;
 
     let invValue = 0; let invUnits = 0; let whValue = 0;
     const active = items.filter((i) => i.active);
@@ -74,7 +75,7 @@ export default function Analytics() {
     }
     // Turnover: dollars moved out per year ÷ dollars on hand. Uses the days of history we actually have.
     const days = Math.min(win, historyDays || win);
-    const outPerDay = days ? out.v / days : 0;
+    const outPerDay = days ? out.v / days : 0; // at what the stock cost when it moved
     const turnover = invValue > 0 ? (outPerDay * 365) / invValue : null;
     const daysOfSupply = outPerDay > 0 ? invValue / outPerDay : null;
 
@@ -93,17 +94,23 @@ export default function Analytics() {
       .sort((a, b) => b.value - a.value);
     const openPoValue = openOrders.reduce((t, o) => t + o.lines.reduce((s, l) => s + Math.max(0, l.qty_ordered - l.qty_received) * (Number(l.unit_cost) || cost(l.item_id)), 0), 0);
     const noCost = active.filter((i) => !(Number(i.unit_cost) > 0)).length;
-    return { out, outPrev, rec, recPrev, used, adj, invValue, invUnits, whValue, turnover, daysOfSupply, lowItems, stockouts, dead, deadWindow, openPoValue, noCost, activeCount: active.length };
+    // Missing prices that matter: unpriced items that are on hand or moved in the last 90 days.
+    const moved90 = new Map<string, number>();
+    for (const m of moves) if (m.at >= new Date(now.getTime() - 90 * DAY) && m.bucket !== 'out') moved90.set(m.item_id, (moved90.get(m.item_id) ?? 0) + Math.abs(m.qty));
+    const priceGaps = active
+      .filter((i) => !(Number(i.unit_cost) > 0))
+      .map((i) => ({ i, onHand: qty(i.id, warehouse?.id) + trucks.reduce((t, x) => t + qty(i.id, x.id), 0), moved: moved90.get(i.id) ?? 0 }))
+      .filter((x) => x.onHand > 0 || x.moved > 0)
+      .sort((a, b) => b.moved + b.onHand - (a.moved + a.onHand));
+    return { out, loaded, loadedPrev, rec, recPrev, used, usedPrev, adj, unpricedMoved, priceGaps, invValue, invUnits, whValue, turnover, daysOfSupply, lowItems, stockouts, dead, deadWindow, openPoValue, noCost, activeCount: active.length };
   }, [moves, items, qty, warehouse, trucks, win, now, historyDays, onOrder, settings, openOrders]);
 
-  // ----- Chart: moved out vs received, per month or week -----
+  // ----- Chart: purchased vs moved out vs sold, per month or week -----
   const chart = useMemo(() => {
-    const ps = periods(grain, grain === 'month' ? 12 : 12, now);
-    const out = series(moves, ps, 'out', cost);
-    const rec = series(moves, ps, 'received', cost);
-    // Drop leading periods before any history so the chart starts where the data does.
-    const firstIdx = firstAt ? ps.findIndex((p) => p.end > firstAt) : ps.length - 1;
-    return ps.slice(Math.max(0, firstIdx)).map((p, i) => ({ label: p.label, out: out[i + Math.max(0, firstIdx)], rec: rec[i + Math.max(0, firstIdx)] }));
+    const ps = periods(grain, 12, now);
+    const firstIdx = Math.max(0, firstAt ? ps.findIndex((p) => p.end > firstAt) : ps.length - 1);
+    const pick = (b: 'purchased' | 'loaded' | 'sold') => series(moves, ps, b, cost).slice(firstIdx);
+    return { labels: ps.slice(firstIdx).map((p) => p.label), purchased: pick('purchased'), loaded: pick('loaded'), sold: pick('sold') };
   }, [moves, grain, now, firstAt]);
 
   const tr = useMemo(() => trends(moves, 'out', now, win), [moves, now, win]);
@@ -121,18 +128,24 @@ export default function Analytics() {
   const months = useMemo(() => monthlySpend(daily).reverse(), [daily]);
 
   const top = useMemo(() => {
-    const m = perItem(moves, 'out', new Date(now.getTime() - win * DAY), now);
-    const total = [...m].reduce((t, [id, q]) => t + q * cost(id), 0);
-    return { total, list: [...m].filter(([, q]) => q > 0).map(([id, q]) => ({ id, q, v: q * cost(id) })).sort((a, b) => b.v - a.v || b.q - a.q).slice(0, 12) };
+    const from = new Date(now.getTime() - win * DAY);
+    const m = perItem(moves, 'out', from, now);
+    const val = valuePerItem(moves, 'out', from, now, cost);
+    const total = [...val.values()].reduce((t, v) => t + v, 0);
+    return { total, list: [...m].filter(([, q]) => q > 0).map(([id, q]) => ({ id, q, v: val.get(id) ?? 0 })).sort((a, b) => b.v - a.v || b.q - a.q).slice(0, 12) };
   }, [moves, now, win]);
 
   const byCategory = useMemo(() => {
-    const m = perItem(moves, 'out', new Date(now.getTime() - win * DAY), now);
+    const m = valuePerItem(moves, 'out', new Date(now.getTime() - win * DAY), now, cost);
     const c = new Map<string, number>();
-    for (const [id, q] of m) { const cat = itemById(id)?.category || 'Uncategorized'; c.set(cat, (c.get(cat) ?? 0) + q * cost(id)); }
+    for (const [id, v] of m) { const cat = itemById(id)?.category || 'Uncategorized'; c.set(cat, (c.get(cat) ?? 0) + v); }
     return [...c].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 10);
   }, [moves, now, win]);
 
+  const sysCosts = useMemo(() => {
+    const byId = new Map(book.components.map((c) => [c.id, c]));
+    return book.systems.filter((x) => x.active).map((x) => ({ x, ...systemCost(x, byId, itemById) })).sort((a, b) => b.total - a.total);
+  }, [book.systems, book.components, itemById]);
   const name = (id: string) => itemById(id)?.name ?? 'Archived item';
   const sku = (id: string) => itemById(id)?.sku ?? '';
 
@@ -144,7 +157,7 @@ export default function Analytics() {
           <div>
             <h1>Analytics</h1>
             <p className="muted small" style={{ margin: '4px 0 0' }}>
-              {loaded ? (firstAt ? `History since ${firstAt.toLocaleDateString()} (${historyDays} days).` : 'No stock movement recorded yet.') : 'Loading the ledger…'} Dollar figures use each item’s current cost.
+              {loaded ? (firstAt ? `History since ${firstAt.toLocaleDateString()} (${historyDays} days).` : 'No stock movement recorded yet.') : 'Loading the ledger…'} Warehouse value at today’s prices; purchases, moved-out and sold at what the stock cost.
             </p>
           </div>
           <div className="chips" role="group" aria-label="Window">
@@ -152,6 +165,28 @@ export default function Analytics() {
           </div>
         </div>
         <ErrorMsg error={error} />
+
+        {(k.priceGaps.length > 0 || k.unpricedMoved > 0) && (
+          <section className="price-flag" role="alert">
+            <div className="price-flag-head">
+              <span className="price-flag-icon" aria-hidden>!</span>
+              <div>
+                <div className="price-flag-title">{k.priceGaps.length} item{k.priceGaps.length === 1 ? '' : 's'} with stock or recent movement {k.priceGaps.length === 1 ? 'has' : 'have'} no price. Every dollar figure on this page is too low.</div>
+                <div className="small">{k.unpricedMoved > 0 ? `${num(k.unpricedMoved)} pieces moved in the last ${win} days counted as $0. ` : ''}{k.noCost} of {k.activeCount} active items have no price in total. Prices are the main thing these numbers depend on.</div>
+              </div>
+              <Link className="btn sm" to="/inventory-settings" style={{ marginLeft: 'auto' }}>Fix prices</Link>
+            </div>
+            <div className="price-flag-list">
+              {k.priceGaps.slice(0, 12).map((g) => (
+                <Link key={g.i.id} to={`/items/${g.i.id}`} className="price-flag-item">
+                  <span>{g.i.name}</span>
+                  <span className="mono small">{[g.onHand > 0 ? `${num(g.onHand)} on hand` : '', g.moved > 0 ? `${num(g.moved)} moved` : ''].filter(Boolean).join(' · ')}</span>
+                </Link>
+              ))}
+              {k.priceGaps.length > 12 && <span className="small">+ {k.priceGaps.length - 12} more</span>}
+            </div>
+          </section>
+        )}
 
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <h2>Spending vs warehouse value</h2>
@@ -178,21 +213,21 @@ export default function Analytics() {
         </section>
 
         <section className="kpis">
-          <Kpi label="Moved out of the warehouse" value={money(k.out.v)} sub={`${num(k.out.u)} pcs · ${pct(pctChange(k.out.v, k.outPrev.v))} vs prior ${win} days`} tone={tone(pctChange(k.out.v, k.outPrev.v))} />
-          <Kpi label="Spent (received at cost)" value={money(k.rec.v)} sub={`${num(k.rec.u)} pcs · ${pct(pctChange(k.rec.v, k.recPrev.v))} vs prior ${win} days`} />
+          <Kpi label="Moved out (loaded on trucks)" value={money(k.loaded.v)} sub={`${num(k.loaded.u)} pcs · ${pct(pctChange(k.loaded.v, k.loadedPrev.v))} vs prior ${win} days`} tone={tone(pctChange(k.loaded.v, k.loadedPrev.v))} />
+          <Kpi label="Moved in (purchased)" value={money(k.rec.v)} sub={`${num(k.rec.u)} pcs · ${pct(pctChange(k.rec.v, k.recPrev.v))} vs prior ${win} days`} />
           <Kpi label="Inventory on hand" value={money(k.invValue)} sub={`${num(k.invUnits)} pcs · warehouse ${money(k.whValue)}`} />
           <Kpi label="Turnover (per year)" value={k.turnover == null ? '—' : `${k.turnover.toFixed(1)}×`} sub={k.daysOfSupply == null ? 'Needs movement to calculate' : `≈ ${Math.round(k.daysOfSupply)} days of supply on hand`} />
           <Kpi label="At or below min" value={String(k.lowItems.length)} sub={<Link to="/inventory?tab=reorder">Open Reorder</Link>} tone={k.lowItems.length ? 'warn' : undefined} />
           <Kpi label="Out of stock (moving items)" value={String(k.stockouts.length)} sub={k.stockouts.slice(0, 2).map((i) => i.name).join(', ') || 'None'} tone={k.stockouts.length ? 'warn' : undefined} />
           <Kpi label={`Dead stock (no movement ${k.deadWindow}d)`} value={money(k.dead.reduce((t, d) => t + d.value, 0))} sub={`${k.dead.length} items sitting in the warehouse`} />
           <Kpi label="Count corrections" value={money(k.adj.v)} sub={`${num(k.adj.u)} pcs net · negative = shrink`} tone={k.adj.v < 0 ? 'warn' : undefined} />
-          <Kpi label="Installed on jobs" value={money(k.used.v)} sub={`${num(k.used.u)} pcs · from closed jobs and shop builds`} />
+          <Kpi label="Sold (used on jobs)" value={money(k.used.v)} sub={`${num(k.used.u)} pcs · ${pct(pctChange(k.used.v, k.usedPrev.v))} vs prior ${win} days`} />
           <Kpi label="On order (open POs)" value={money(k.openPoValue)} sub={`${openOrders.length} open order${openOrders.length === 1 ? '' : 's'}`} />
         </section>
 
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <h2>Moved out vs spent</h2>
+            <h2>Purchased vs moved out vs sold</h2>
             <div className="row" style={{ gap: 8 }}>
               <div className="chips" role="group" aria-label="Grouping">
                 <button className="chip" aria-pressed={grain === 'month'} onClick={() => setGrain('month')}>By month</button>
@@ -204,8 +239,18 @@ export default function Analytics() {
               </div>
             </div>
           </div>
-          <Bars data={chart.map((c) => ({ label: c.label, a: c.out[metric], b: c.rec[metric] }))} fmt={metric === 'value' ? (v) => money(v) : num} aLabel="Moved out" bLabel="Spent (received)" />
-          {chart.length <= 2 && <div className="small muted">Only {chart.length} {grain === 'month' ? 'month' : 'week'}{chart.length === 1 ? '' : 's'} of history so far. Month-over-month gets meaningful after 3–4 months.</div>}
+          <div className="chips" role="group" aria-label="Series">
+            {([['purchased', 'Moved in (purchased)'], ['loaded', 'Moved out (loaded on truck)'], ['sold', 'Sold (used on job)']] as const).map(([key, label]) => (
+              <button key={key} className="chip" aria-pressed={show[key]} onClick={() => setShow({ ...show, [key]: !show[key] })}>
+                <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, marginRight: 6, background: SERIES_COLOR[key] }} />{label}
+              </button>
+            ))}
+          </div>
+          <Bars labels={chart.labels} fmt={metric === 'value' ? (v) => money(v) : num}
+            series={(['purchased', 'loaded', 'sold'] as const).filter((key) => show[key]).map((key) => ({ label: SERIES_LABEL[key], color: SERIES_COLOR[key], values: chart[key].map((p) => p[metric]) }))} />
+          {(() => { const miss = (['purchased', 'loaded', 'sold'] as const).reduce((t, key) => t + chart[key].reduce((s2, p) => s2 + p.unpriced, 0), 0);
+            return metric === 'value' && miss > 0 ? <div className="err small"><b>{num(miss)} pieces in this chart have no price and count as $0.</b> <Link to="/inventory-settings">Fix prices</Link></div> : null; })()}
+          {chart.labels.length <= 2 && <div className="small muted">Only {chart.labels.length} {grain === 'month' ? 'month' : 'week'}{chart.labels.length === 1 ? '' : 's'} of history so far. Month-over-month gets meaningful after 3–4 months.</div>}
         </section>
 
         <div className="grid2" style={{ alignItems: 'start' }}>
@@ -239,6 +284,25 @@ export default function Analytics() {
         </div>
 
         <section className="card flush">
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><h2>System costs</h2><div className="small muted">Value of every part listed on each system, at today’s prices. Pulled = what comes out of stock; Verify = parts checked on the unit (often already inside a prebuilt valve’s price).</div></div>
+          <div className="tbl"><table>
+            <thead><tr><th>System</th><th className="num">Pulled</th><th className="num">Verify parts</th><th className="num">All parts listed</th><th>Missing prices</th></tr></thead>
+            <tbody>
+              {sysCosts.map((c) => (
+                <tr key={c.x.id}>
+                  <td><span className="mono" style={{ fontWeight: 700 }}>{c.x.code}</span><div className="small muted">{c.x.name}</div></td>
+                  <td className="num mono">{money(c.pulled)}</td>
+                  <td className="num mono">{money(c.verify)}</td>
+                  <td className="num mono" style={{ fontWeight: 700 }}>{money(c.total)}</td>
+                  <td className="small">{c.missing.length ? <span style={{ color: 'var(--warn)', fontWeight: 700 }}>{c.missing.length} part{c.missing.length === 1 ? '' : 's'}: {c.missing.slice(0, 3).map(name).join(', ')}{c.missing.length > 3 ? '…' : ''}</span> : <span className="muted">All priced</span>}</td>
+                </tr>
+              ))}
+              {!sysCosts.length && <tr><td colSpan={5} className="muted">No active systems yet.</td></tr>}
+            </tbody>
+          </table></div>
+        </section>
+
+        <section className="card flush">
           <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><h2>Dead stock</h2><div className="small muted">In the warehouse with nothing moved out in the last {k.deadWindow} days, biggest dollars first</div></div>
           <div className="tbl"><table>
             <thead><tr><th>Item</th><th className="num">On hand</th><th className="num">$ tied up</th></tr></thead>
@@ -251,8 +315,8 @@ export default function Analytics() {
 
         <section className="card small muted" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <b style={{ color: 'var(--ink)' }}>How these are counted</b>
-          <span>Moved out = loads to trucks + shop builds − returns to the warehouse. Installed = closed jobs + shop builds. Reversed tickets cancel out; pending and cancelled tickets don’t count.</span>
-          <span>Spending = value of every delivery received, at each item’s current cost. Warehouse value is rebuilt day by day from the ledger, working back from what’s on hand today.</span>
+          <span>Moved in = deliveries received. Moved out = loaded on trucks − returns from trucks. Sold = used on jobs (closed jobs + shop builds). Turnover and dead stock use everything that left the warehouse (loads + shop builds − returns). Reversed tickets cancel out; pending and cancelled tickets don’t count.</span>
+          <span>Pricing: purchases are valued at what was paid, and anything that moved out or sold at its purchase price, both recorded on the ticket when it moved. Warehouse value always uses today’s price, rebuilt day by day from the ledger back from what’s on hand now. Moves from before price recording started use today’s price.</span>
           <span>Turnover = dollars moved out per year ÷ dollars on hand (warehouse + trucks). Days of supply = dollars on hand ÷ dollars moved out per day.</span>
           {k.noCost > 0 && <span>{k.noCost} of {k.activeCount} active items have no cost, so dollar figures run low. <Link to="/inventory-settings">Fill in prices</Link>.</span>}
         </section>
@@ -291,42 +355,45 @@ function TrendTable({ title, hint, rows, name, sku }: { title: string; hint: str
   );
 }
 
-/** Grouped bar chart (two series), plain SVG. */
-function Bars({ data, fmt, aLabel, bLabel }: { data: { label: string; a: number; b: number }[]; fmt: (v: number) => string; aLabel: string; bLabel: string }) {
-  const W = 760; const H = 240; const pad = { l: 56, r: 8, t: 18, b: 26 };
-  const max = Math.max(1, ...data.flatMap((d) => [d.a, d.b]));
+const SERIES_COLOR = { purchased: '#e0913a', loaded: '#0b6464', sold: '#3d5a99' } as const;
+const SERIES_LABEL = { purchased: 'Moved in (purchased)', loaded: 'Moved out (loaded on truck)', sold: 'Sold (used on job)' } as const;
+
+/** Grouped bar chart, any number of series, plain SVG. */
+function Bars({ labels, series: ss, fmt }: { labels: string[]; series: { label: string; color: string; values: number[] }[]; fmt: (v: number) => string }) {
+  const W = 760; const H = 240; const pad = { l: 60, r: 8, t: 18, b: 26 };
+  const max = Math.max(1, ...ss.flatMap((x) => x.values));
   const step = niceStep(max);
   const top = Math.ceil(max / step) * step;
   const iw = W - pad.l - pad.r; const ih = H - pad.t - pad.b;
-  const gw = data.length ? iw / data.length : iw;
-  const bw = Math.min(28, (gw - 10) / 2);
+  const gw = labels.length ? iw / labels.length : iw;
+  const n = Math.max(1, ss.length);
+  const bw = Math.min(26, (gw - 12) / n);
   const y = (v: number) => pad.t + ih - (Math.max(0, v) / top) * ih;
   const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
+  if (!ss.length) return <div className="small muted">Pick at least one series above.</div>;
   return (
-    <div>
-      <div className="row small" style={{ gap: 16 }}>
-        <span className="row" style={{ gap: 6 }}><span style={{ width: 12, height: 12, borderRadius: 2, background: 'var(--accent)' }} />{aLabel}</span>
-        <span className="row" style={{ gap: 6 }}><span style={{ width: 12, height: 12, borderRadius: 2, background: '#e0913a' }} />{bLabel}</span>
-      </div>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`${aLabel} and ${bLabel} per period`} style={{ display: 'block', maxHeight: 300 }}>
-        {ticks.map((t) => (
-          <g key={t}>
-            <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth={1} />
-            <text x={pad.l - 6} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--muted)">{fmt(t)}</text>
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={ss.map((x) => x.label).join(', ') + ' per period'} style={{ display: 'block', maxHeight: 300 }}>
+      {ticks.map((t) => (
+        <g key={t}>
+          <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth={1} />
+          <text x={pad.l - 6} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--muted)">{fmt(t)}</text>
+        </g>
+      ))}
+      {labels.map((lab, i) => {
+        const cx = pad.l + gw * i + gw / 2;
+        const x0 = cx - (n * bw + (n - 1) * 2) / 2;
+        return (
+          <g key={lab}>
+            {ss.map((x, j) => (
+              <rect key={x.label} x={x0 + j * (bw + 2)} y={y(x.values[i] ?? 0)} width={bw} height={pad.t + ih - y(x.values[i] ?? 0)} fill={x.color} rx={2}>
+                <title>{`${lab} · ${x.label}: ${fmt(x.values[i] ?? 0)}`}</title>
+              </rect>
+            ))}
+            <text x={cx} y={H - 8} textAnchor="middle" fontSize={11} fill="var(--muted)">{lab}</text>
           </g>
-        ))}
-        {data.map((d, i) => {
-          const cx = pad.l + gw * i + gw / 2;
-          return (
-            <g key={d.label}>
-              <rect x={cx - bw - 1} y={y(d.a)} width={bw} height={pad.t + ih - y(d.a)} fill="var(--accent)" rx={2}><title>{`${d.label} · ${aLabel}: ${fmt(d.a)}`}</title></rect>
-              <rect x={cx + 1} y={y(d.b)} width={bw} height={pad.t + ih - y(d.b)} fill="#e0913a" rx={2}><title>{`${d.label} · ${bLabel}: ${fmt(d.b)}`}</title></rect>
-              <text x={cx} y={H - 8} textAnchor="middle" fontSize={11} fill="var(--muted)">{d.label}</text>
-            </g>
-          );
-        })}
-      </svg>
-    </div>
+        );
+      })}
+    </svg>
   );
 }
 
