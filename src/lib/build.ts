@@ -143,7 +143,7 @@ export interface JobLabel {
   /** Parts to pull for this job (4×6 only): name, SKU (barcode) and quantity. */
   parts?: { name: string; sku: string | null; qty: number }[];
   /** The same parts split by where they go: each build page, then install parts, then other items. */
-  groups?: { title: string; parts: { name: string; sku: string | null; qty: number }[]; empty?: string }[];
+  groups?: PartGroup[];
   /** Order, job, system and build-page notes, printed in full on the 4×6. */
   notes?: string[];
   /** The system's own code when the job uses one: the 4×6 barcode (same on every order). */
@@ -216,13 +216,7 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
     <table class="parts">
       <colgroup><col style="width:0.42in"><col><col style="width:1.25in"></colgroup>
       <thead><tr><th colspan="3" class="ctx">${esc(l.order)} · Job ${esc(l.seqText)} · ${esc(l.customer)}</th></tr><tr><th class="q">Qty</th><th>Part</th><th>SKU</th></tr></thead>
-      ${(() => {
-        const row = (p: { name: string; sku: string | null; qty: number }) => `<tr><td class="q">${Number(p.qty.toFixed(2))}</td><td class="nm">${esc(p.name)}</td><td class="sku">${esc(p.sku ?? 'NO SKU')}</td></tr>`;
-        const groups = l.groups ?? [{ title: '', parts: l.parts ?? [] }];
-        // One <tbody> per section so a section stays on one label when it fits.
-        const html = groups.map((g, gi) => `<tbody class="g">${gi > 0 ? '<tr class="gap"><td colspan="3"></td></tr>' : ''}${g.title ? `<tr class="grp"><td colspan="3">${esc(g.title)}</td></tr>` : ''}${g.parts.map(row).join('')}${!g.parts.length && g.empty ? `<tr><td></td><td colspan="2" class="empty">${esc(g.empty)}</td></tr>` : ''}</tbody>`).join('');
-        return html || '<tbody><tr><td colspan="3" class="none">No parts picked for this job.</td></tr></tbody>';
-      })()}
+      ${partRowsHtml(l.groups ?? [{ title: '', parts: l.parts ?? [] }]) || '<tbody><tr><td colspan="3" class="none">No parts picked for this job.</td></tr></tbody>'}
     </table>
   </section>`).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><title>Job labels</title><style>
@@ -250,11 +244,7 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
         .bars { display: block; fill: #000; height: 0.34in; margin: 0 auto; }
     .parts td.sku { font: 700 8pt 'Courier New', monospace; word-break: break-all; }
     .none { font-style: italic; text-align: center; }
-    .parts tr.grp td { background: #000; color: #fff; font-weight: 800; font-size: 9pt; text-transform: uppercase; letter-spacing: 0.02em; padding: 2px 5px; border-bottom: 0; }
-    .parts tr.grp { break-after: avoid; page-break-after: avoid; }
-    .parts tbody.g { break-inside: avoid; page-break-inside: avoid; }
-    .parts tr.gap td { height: 0.14in; padding: 0; border: 0; } .parts tr.gap { break-after: avoid; page-break-after: avoid; }
-    .parts td.empty { font-size: 8.5pt; font-style: italic; }
+    ${PART_ROW_CSS}
     .jobbar { text-align: center; } .jobbar .bars { height: 0.6in; } .jbcode { font: 700 8.5pt 'Courier New', monospace; margin-top: 1px; }
   </style></head><body>${body}</body></html>`;
 }
@@ -321,26 +311,61 @@ export function printHtml(html: string): Promise<void> {
 /** Builds the label text for each job of an order. */
 const SECTION_NAME: Record<Section, string> = { head: 'Head', tank: 'Tank', finish: 'Finish', brine: 'Brine' };
 
-/** Label parts in sections: each page's pulled parts (base unit, add, swap), then the job's install parts, then other items. */
-function labelGroups(j: Job, comps: BuildComponent[], itemById: (id: string) => Item | undefined): NonNullable<JobLabel['groups']> {
-  const line = (id: string, qty: number) => { const it = itemById(id); return { name: it?.name ?? 'Unknown item', sku: it?.sku ?? null, qty }; };
-  const merge = (pairs: [string | null | undefined, number][]) => {
-    const m = new Map<string, number>();
-    for (const [id, q] of pairs) if (id && q > 0) m.set(id, (m.get(id) ?? 0) + q);
-    return [...m].map(([id, q]) => line(id, q));
+export type PartRow = { name: string; sku: string | null; qty: number; kind?: 'pull' | 'verify' | 'remove' };
+export type PartGroup = { title: string; parts: PartRow[]; empty?: string };
+
+/**
+ * Parts in sections, for labels and the scan book: each page (base unit, then every chart line in order:
+ * add/swap = pull, verify = check only, remove = take off), then install parts, then other items.
+ */
+export function partGroups(comps: BuildComponent[], items: { item_id: string; qty: number; slot?: JobItemSlot | null }[], itemById: (id: string) => Item | undefined): PartGroup[] {
+  const row = (id: string | null | undefined, qty: number, kind: PartRow['kind'], fallback?: string | null): PartRow => {
+    const it = id ? itemById(id) : undefined;
+    return { name: it?.name ?? fallback ?? 'Unknown item', sku: it?.sku ?? null, qty, kind };
   };
-  const groups: NonNullable<JobLabel['groups']> = comps.map((c) => {
-    const parts = merge([[c.base_item_id, Number(c.base_qty ?? 1)], ...(c.component_parts ?? []).filter((p) => p.action === 'add' || p.action === 'swap').map((p) => [p.item_id, Number(p.qty)] as [string | null, number])]);
-    const checks = (c.component_parts ?? []).filter((p) => p.action === 'verify').length;
-    return { title: `${SECTION_NAME[c.section]}: ${c.code}${c.name ? ` · ${c.name}` : ''}`, parts, empty: parts.length ? undefined : checks ? `Nothing to pull: all ${checks} lines are Verify (check only)` : 'Nothing to pull' };
+  const merge = (list: { item_id: string; qty: number }[]) => {
+    const m = new Map<string, number>();
+    for (const x of list) if (x.item_id && Number(x.qty) > 0) m.set(x.item_id, (m.get(x.item_id) ?? 0) + Number(x.qty));
+    return [...m].map(([id, q]) => row(id, q, 'pull'));
+  };
+  const groups: PartGroup[] = comps.map((c) => {
+    const parts: PartRow[] = [];
+    if (c.base_item_id) parts.push(row(c.base_item_id, Number(c.base_qty ?? 1), 'pull'));
+    for (const p of [...(c.component_parts ?? [])].sort((x, y) => x.line_no - y.line_no)) {
+      const kind = p.action === 'verify' ? 'verify' : p.action === 'remove' ? 'remove' : 'pull';
+      parts.push(row(p.item_id, Number(p.qty), kind, [p.label, p.spec].filter(Boolean).join(' · ') || null));
+    }
+    return { title: `${SECTION_NAME[c.section]}: ${c.code}${c.name ? ` · ${c.name}` : ''}`, parts, empty: parts.length ? undefined : 'Nothing listed on this page' };
   });
-  const items = j.job_items ?? [];
-  const install = merge(items.filter((x) => (x.slot ?? 'other') !== 'other').map((x) => [x.item_id, Number(x.qty)]));
-  const other = merge(items.filter((x) => (x.slot ?? 'other') === 'other').map((x) => [x.item_id, Number(x.qty)]));
+  const install = merge(items.filter((x) => (x.slot ?? 'other') !== 'other'));
+  const other = merge(items.filter((x) => (x.slot ?? 'other') === 'other'));
   if (install.length) groups.push({ title: 'Install parts', parts: install });
   if (other.length) groups.push({ title: 'Other items', parts: other });
   return groups;
 }
+
+/** Ready-made row markup shared by the job label and the scan book (needs the .parts styles). */
+export function partRowsHtml(groups: PartGroup[]): string {
+  const row = (p: PartRow) => {
+    const tag = p.kind === 'verify' ? '<span class="tag">VERIFY</span> ' : p.kind === 'remove' ? '<span class="tag">REMOVE</span> ' : '';
+    const q = Number(p.qty.toFixed(2));
+    return `<tr class="${p.kind ?? 'pull'}"><td class="q">${p.kind === 'verify' ? `<span class="box"></span>${q}` : q}</td><td class="nm">${tag}${esc(p.name)}</td><td class="sku">${esc(p.sku ?? (p.kind === 'pull' ? 'NO SKU' : ''))}</td></tr>`;
+  };
+  return groups.map((g, gi) => `<tbody class="g${g.parts.length <= 8 ? ' keep' : ''}">${gi > 0 ? '<tr class="gap"><td colspan="3"></td></tr>' : ''}${g.title ? `<tr class="grp"><td colspan="3">${esc(g.title)}</td></tr>` : ''}${g.parts.map(row).join('')}${!g.parts.length && g.empty ? `<tr><td></td><td colspan="2" class="empty">${esc(g.empty)}</td></tr>` : ''}</tbody>`).join('');
+}
+
+/** Styles for partRowsHtml rows. */
+export const PART_ROW_CSS = `
+    .parts tr.grp td { background: #000; color: #fff; font-weight: 800; font-size: 9pt; text-transform: uppercase; letter-spacing: 0.02em; padding: 2px 5px; border-bottom: 0; }
+    .parts tr.grp { break-after: avoid; page-break-after: avoid; }
+    .parts tbody.keep { break-inside: avoid; page-break-inside: avoid; }
+    .parts tr.gap td { height: 0.14in; padding: 0; border: 0; } .parts tr.gap { break-after: avoid; page-break-after: avoid; }
+    .parts td.empty { font-size: 8.5pt; font-style: italic; }
+    .parts tr.verify .nm, .parts tr.remove .nm { font-weight: 600; }
+    .parts tr.verify .q { font-size: 10pt; font-weight: 700; white-space: nowrap; }
+    .parts .box { display: inline-block; width: 0.11in; height: 0.11in; border: 1.5px solid #000; margin-right: 3px; vertical-align: -1px; }
+    .parts .tag { display: inline-block; border: 1.5px solid #000; font-size: 6.5pt; font-weight: 800; padding: 0 2px; letter-spacing: 0.03em; vertical-align: 1px; }
+`;
 
 export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponent>, techName: string, itemById: (id: string) => Item | undefined, systemOf?: (id: string) => Pick<BuildSystem, 'code' | 'notes'> | undefined): JobLabel[] {
   const sectionOrder: Section[] = ['head', 'tank', 'finish', 'brine'];
@@ -372,7 +397,7 @@ export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponen
       flags,
       pages: comps.map(compLabel),
       parts: jobPullParts(j, byId, itemById),
-      groups: labelGroups(j, comps, itemById),
+      groups: partGroups(comps, j.job_items ?? [], itemById),
       notes: [o.notes, j.notes, sys?.notes ? `${sys.code}: ${sys.notes}` : null, ...comps.filter((c) => c.notes).map((c) => `${c.code}: ${c.notes}`)].filter((n): n is string => !!n && !!n.trim()),
     };
   });

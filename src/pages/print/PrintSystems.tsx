@@ -1,32 +1,45 @@
 import { useMemo, useState } from 'react';
-import { bars, JOB_TYPES, printHtml, useBuildBook } from '../../lib/build';
-import type { BuildSystem, JobType } from '../../lib/types';
+import { bars, JOB_TYPES, PART_ROW_CSS, partGroups, partRowsHtml, printHtml, useBuildBook } from '../../lib/build';
+import { useData } from '../../lib/data';
+import { SECTIONS, type BuildComponent, type BuildSystem, type Item, type JobType } from '../../lib/types';
 import { ErrorMsg } from '../../components/ui';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
 
-/** Letter pages: every system's code as a barcode, grouped by job type, with its notes. */
-function scanBookDocument(systems: BuildSystem[], dpi: number): string {
+/** Letter pages: every system's barcode, grouped by job type, with its notes and every part (pulled, verify and remove lines). */
+function scanBookDocument(systems: BuildSystem[], dpi: number, byId: Map<string, BuildComponent>, itemById: (id: string) => Item | undefined): string {
   const groups = JOB_TYPES.map((t) => ({ t, list: systems.filter((x) => (x.job_type ?? 'treatment') === t.key) })).filter((g) => g.list.length);
-  const body = groups.map((g) => `<h2>${esc(g.t.label)}</h2><div class="grid">${g.list.map((x) => {
+  const body = groups.map((g) => `<h2>${esc(g.t.label)}</h2>${g.list.map((x) => {
     let code = ''; try { code = bars(x.code, 3.0, dpi); } catch { code = '<div class="bad">Code can’t be printed as a barcode</div>'; }
-    return `<div class="card"><div class="code">${esc(x.code)}</div><div class="name">${esc(x.name)}</div>${code}${x.notes ? `<div class="notes"><b>Notes:</b> ${esc(x.notes)}</div>` : ''}</div>`;
-  }).join('')}</div>`).join('');
+    const comps = SECTIONS.map((s) => byId.get(x.system_components.find((c) => c.section === s.key)?.component_id ?? '')).filter((c): c is BuildComponent => !!c && !c.is_none);
+    const rows = partRowsHtml(partGroups(comps, x.system_items, itemById));
+    return `<section class="sys"><div class="head"><div class="ident"><div class="code">${esc(x.code)}</div><div class="name">${esc(x.name)}</div>${x.notes ? `<div class="notes"><b>Notes:</b> ${esc(x.notes)}</div>` : ''}</div><div class="bc">${code}</div></div>
+      ${rows ? `<table class="parts"><colgroup><col style="width:0.55in"><col><col style="width:1.7in"></colgroup><thead><tr><th class="q">Qty</th><th>Part</th><th>SKU</th></tr></thead>${rows}</table>` : '<div class="bad">No parts listed yet.</div>'}</section>`;
+  }).join('')}`).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><title>System scan book</title><style>
     @page { size: letter; margin: 0.5in; }
     html, body { margin: 0; } body { font: 10pt Helvetica, Arial, sans-serif; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     h1 { font-size: 20pt; margin: 0 0 4pt; } .sub { font-size: 9pt; margin-bottom: 10pt; }
-    h2 { font-size: 13pt; margin: 12pt 0 6pt; border-bottom: 2px solid #000; padding-bottom: 2pt; break-after: avoid; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10pt; }
-    .card { border: 1.5px solid #000; border-radius: 6pt; padding: 8pt 10pt; break-inside: avoid; page-break-inside: avoid; display: flex; flex-direction: column; gap: 4pt; }
-    .code { font: 800 15pt 'Courier New', monospace; } .name { font-size: 10.5pt; font-weight: 700; }
-    .bars { display: block; fill: #000; height: 0.6in; margin: 4pt auto; }
-    .notes { font-size: 9pt; } .bad { font-style: italic; }
-  </style></head><body><h1>System scan book</h1><div class="sub">Integrity Water Treatment · printed ${new Date().toLocaleDateString()} · scan a system in Shop builds to see its build sheet and the jobs waiting on it.</div>${body}</body></html>`;
+    h2 { font-size: 14pt; margin: 14pt 0 6pt; border-bottom: 3px solid #000; padding-bottom: 2pt; break-after: avoid; }
+    .sys { border: 1.5px solid #000; border-radius: 6pt; padding: 8pt 10pt; margin-bottom: 12pt; }
+    .head { display: flex; gap: 12pt; align-items: center; justify-content: space-between; break-inside: avoid; break-after: avoid; margin-bottom: 6pt; }
+    .code { font: 800 16pt 'Courier New', monospace; } .name { font-size: 11pt; font-weight: 700; } .notes { font-size: 9pt; margin-top: 3pt; }
+    .bc { flex: none; } .bars { display: block; fill: #000; height: 0.6in; }
+    table.parts { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .parts th { text-align: left; font-size: 8.5pt; border-bottom: 2.5px solid #000; padding: 2px; }
+    .parts td { border-bottom: 1px solid #000; padding: 3px 2px; vertical-align: middle; font-size: 9.5pt; }
+    .parts tr { break-inside: avoid; }
+    .parts .nm { font-weight: 700; }
+    .parts .q { text-align: right; font-weight: 800; padding-right: 8px; } .parts td.sku { font: 700 8.5pt 'Courier New', monospace; }
+    ${PART_ROW_CSS}
+    .bad { font-style: italic; }
+  </style></head><body><h1>System scan book</h1><div class="sub">Integrity Water Treatment · printed ${new Date().toLocaleDateString()} · scan a system in Shop builds or Load truck. VERIFY = check it’s there (nothing comes out of stock). REMOVE = take it off.</div>${body}</body></html>`;
 }
 
 export default function PrintSystems() {
   const book = useBuildBook();
+  const { itemById } = useData();
+  const compById = useMemo(() => new Map(book.components.map((c) => [c.id, c])), [book.components]);
   const [type, setType] = useState<JobType | 'all'>('all');
   const [busy, setBusy] = useState(false);
   const active = useMemo(() => book.systems.filter((x) => x.active), [book.systems]);
@@ -34,14 +47,14 @@ export default function PrintSystems() {
   async function print() {
     setBusy(true);
     let dpi = 600; try { dpi = Number(localStorage.getItem('iwt-label-dpi')) || 600; } catch { /* storage blocked */ }
-    await printHtml(scanBookDocument(shown, Math.max(dpi, 300)));
+    await printHtml(scanBookDocument(shown, Math.max(dpi, 300), compById, itemById));
     setBusy(false);
   }
   return (
     <main className="page">
       <div>
         <h1>System scan book</h1>
-        <p className="muted" style={{ margin: '6px 0 0' }}>Every active system with its barcode, on letter paper for a binder at the shop bench. Prints on a regular printer, not the label printer. Archived systems are left out.</p>
+        <p className="muted" style={{ margin: '6px 0 0' }}>Every active system with its barcode and every part (including Verify lines), on letter paper for a binder at the shop bench. Prints on a regular printer, not the label printer. Archived systems are left out.</p>
       </div>
       <ErrorMsg error={book.error} />
       <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
