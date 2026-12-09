@@ -6,7 +6,7 @@ import { useOrders } from '../../lib/orders';
 import { minMax } from '../../lib/calc';
 import { readiness } from '../../lib/readiness';
 import { money } from '../../lib/format';
-import { DAY, dailyValues, monthlySpend, movements, pctChange, perItem, periods, series, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
+import { DAY, dailyValues, forecast, monthlySpend, movements, pctChange, perItem, periods, series, slowMovers, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
 import { systemCost, useBuildBook } from '../../lib/build';
 import StockChart from '../../components/StockChart';
 import { ErrorMsg } from '../../components/ui';
@@ -23,7 +23,7 @@ const pct = (p: number | null) => (p == null ? '—' : `${p > 0 ? '+' : ''}${Mat
  */
 export default function Analytics() {
   const { items, itemById, qty, warehouse, trucks, settings } = useData();
-  const { openOrders, onOrder } = useOrders();
+  const { orders: allOrders, openOrders, onOrder } = useOrders();
   const [tickets, setTickets] = useState<LedgerTicket[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,12 +86,21 @@ export default function Analytics() {
     });
     const movedRecently = perItem(moves, 'out', new Date(now.getTime() - 90 * DAY), now);
     const stockouts = active.filter((i) => i.strategy !== 'job' && qty(i.id, warehouse?.id) <= 0 && (movedRecently.get(i.id) ?? 0) > 0);
-    const deadWindow = Math.min(90, historyDays || 90);
-    const dead = active
-      .map((i) => ({ i, wh: qty(i.id, warehouse?.id), out: movedRecently.get(i.id) ?? 0 }))
-      .filter((x) => x.wh > 0 && x.out <= 0)
-      .map((x) => ({ ...x, value: x.wh * cost(x.i.id) }))
-      .sort((a, b) => b.value - a.value);
+    // Dead stock: in the warehouse, at least 90 days of history, nothing moved out in those 90 days.
+    const slow = slowMovers(moves, now, 90, (id) => qty(id, warehouse?.id), active.map((i) => i.id))
+      .map((x) => ({ ...x, i: itemById(x.item_id)!, value: x.onHand * cost(x.item_id) }))
+      .sort((a, b) => a.moved - b.moved || b.value - a.value);
+    const dead = slow.filter((x) => x.moved <= 0);
+    // More KPIs
+    const truckStock = trucks.map((t) => ({ t, value: active.reduce((s2, i) => s2 + qty(i.id, t.id) * cost(i.id), 0) })).sort((a, b) => b.value - a.value);
+    const truckValue = truckStock.reduce((s2, x) => s2 + x.value, 0);
+    let loadedPcs = 0; let returnedPcs = 0;
+    for (const m of moves) if (m.at >= new Date(now.getTime() - 90 * DAY) && m.bucket === 'loaded') { if (m.qty > 0) loadedPcs += m.qty; else returnedPcs -= m.qty; }
+    const returnRate = loadedPcs > 0 ? returnedPcs / loadedPcs : null;
+    const shrinkPct = invValue > 0 ? adj.v / invValue : null;
+    const carrying = invValue * 0.25;
+    const closed = allOrders.filter((o) => o.closed_at && o.status !== 'cancelled');
+    const actualLead = closed.length ? closed.reduce((s2, o) => s2 + (new Date(o.closed_at!).getTime() - new Date(o.created_at).getTime()) / DAY, 0) / closed.length : null;
     const openPoValue = openOrders.reduce((t, o) => t + o.lines.reduce((s, l) => s + Math.max(0, l.qty_ordered - l.qty_received) * (Number(l.unit_cost) || cost(l.item_id)), 0), 0);
     const noCost = active.filter((i) => !(Number(i.unit_cost) > 0)).length;
     // Missing prices that matter: unpriced items that are on hand or moved in the last 90 days.
@@ -102,7 +111,7 @@ export default function Analytics() {
       .map((i) => ({ i, onHand: qty(i.id, warehouse?.id) + trucks.reduce((t, x) => t + qty(i.id, x.id), 0), moved: moved90.get(i.id) ?? 0 }))
       .filter((x) => x.onHand > 0 || x.moved > 0)
       .sort((a, b) => b.moved + b.onHand - (a.moved + a.onHand));
-    return { out, loaded, loadedPrev, rec, recPrev, used, usedPrev, adj, unpricedMoved, priceGaps, invValue, invUnits, whValue, turnover, daysOfSupply, lowItems, stockouts, dead, deadWindow, openPoValue, noCost, activeCount: active.length };
+    return { out, loaded, loadedPrev, rec, recPrev, used, usedPrev, adj, unpricedMoved, priceGaps, invValue, invUnits, whValue, turnover, daysOfSupply, lowItems, stockouts, dead, slow, truckStock, truckValue, returnRate, shrinkPct, carrying, actualLead, closedCount: closed.length, openPoValue, noCost, activeCount: active.length };
   }, [moves, items, qty, warehouse, trucks, win, now, historyDays, onOrder, settings, openOrders]);
 
   // ----- Chart: purchased vs moved out vs sold, per month or week -----
@@ -146,6 +155,18 @@ export default function Analytics() {
     const byId = new Map(book.components.map((c) => [c.id, c]));
     return book.systems.filter((x) => x.active).map((x) => ({ x, ...systemCost(x, byId, itemById) })).sort((a, b) => b.total - a.total);
   }, [book.systems, book.components, itemById]);
+  // ----- Forecast: straight-line usage from the last 90 days (or the history there is) -----
+  const fc = useMemo(() => {
+    const rows = forecast(moves, now, 90, (id) => {
+      const it = itemById(id);
+      return { warehouse: qty(id, warehouse?.id), onOrder: onOrder.get(id) ?? 0, leadDays: Number(it?.lead_days) || 0 };
+    }).filter((r) => itemById(r.item_id)?.active === true && itemById(r.item_id)?.strategy !== 'job');
+    const next30Value = rows.reduce((t, r) => t + r.next30 * cost(r.item_id), 0);
+    const toBuy = rows.reduce((t, r) => t + Math.max(0, r.next30 - r.available) * cost(r.item_id), 0);
+    const soon = new Date(now.getTime() + 7 * DAY);
+    const orderSoon = rows.filter((r) => r.orderBy && r.orderBy <= soon);
+    return { rows: [...rows].sort((a, b) => (a.orderBy?.getTime() ?? Infinity) - (b.orderBy?.getTime() ?? Infinity)), next30Value, toBuy, orderSoon };
+  }, [moves, now, qty, warehouse, onOrder, itemById]);
   const name = (id: string) => itemById(id)?.name ?? 'Archived item';
   const sku = (id: string) => itemById(id)?.sku ?? '';
 
@@ -219,10 +240,44 @@ export default function Analytics() {
           <Kpi label="Turnover (per year)" value={k.turnover == null ? '—' : `${k.turnover.toFixed(1)}×`} sub={k.daysOfSupply == null ? 'Needs movement to calculate' : `≈ ${Math.round(k.daysOfSupply)} days of supply on hand`} />
           <Kpi label="At or below min" value={String(k.lowItems.length)} sub={<Link to="/inventory?tab=reorder">Open Reorder</Link>} tone={k.lowItems.length ? 'warn' : undefined} />
           <Kpi label="Out of stock (moving items)" value={String(k.stockouts.length)} sub={k.stockouts.slice(0, 2).map((i) => i.name).join(', ') || 'None'} tone={k.stockouts.length ? 'warn' : undefined} />
-          <Kpi label={`Dead stock (no movement ${k.deadWindow}d)`} value={money(k.dead.reduce((t, d) => t + d.value, 0))} sub={`${k.dead.length} items sitting in the warehouse`} />
+          <Kpi label="Dead stock (no movement 90 days)" value={k.slow.length ? money(k.dead.reduce((t, d) => t + d.value, 0)) : '—'} sub={k.slow.length ? `${k.dead.length} items sitting in the warehouse` : `Needs 90 days of history${firstAt ? ` (from ${new Date(firstAt.getTime() + 90 * DAY).toLocaleDateString()})` : ''}`} />
           <Kpi label="Count corrections" value={money(k.adj.v)} sub={`${num(k.adj.u)} pcs net · negative = shrink`} tone={k.adj.v < 0 ? 'warn' : undefined} />
           <Kpi label="Sold (used on jobs)" value={money(k.used.v)} sub={`${num(k.used.u)} pcs · ${pct(pctChange(k.used.v, k.usedPrev.v))} vs prior ${win} days`} />
           <Kpi label="On order (open POs)" value={money(k.openPoValue)} sub={`${openOrders.length} open order${openOrders.length === 1 ? '' : 's'}`} />
+          <Kpi label="Stock riding on trucks" value={money(k.truckValue)} sub={k.truckStock.filter((x) => x.value > 0).slice(0, 3).map((x) => `${x.t.name} ${money(x.value)}`).join(' · ') || 'Nothing on trucks'} />
+          <Kpi label="Return rate (90 days)" value={k.returnRate == null ? '—' : `${Math.round(k.returnRate * 100)}%`} sub="Pieces returned ÷ pieces loaded. High = trucks over-loaded" />
+          <Kpi label="Shrink (count corrections)" value={k.shrinkPct == null ? '—' : `${(k.shrinkPct * 100).toFixed(1)}%`} sub={`of inventory value, last ${win} days`} tone={k.shrinkPct != null && k.shrinkPct < 0 ? 'warn' : undefined} />
+          <Kpi label="Carrying cost (est. per year)" value={money(k.carrying)} sub="25% of inventory value: space, capital, damage, obsolescence" />
+          <Kpi label="Supplier lead time (actual)" value={k.actualLead == null ? '—' : `${k.actualLead.toFixed(1)} days`} sub={k.closedCount ? `Order placed → received, ${k.closedCount} orders` : 'No completed orders yet'} />
+        </section>
+
+        <section className="card flush">
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div><h2>Forecast: next 30 days</h2><div className="small muted">Straight-line usage from the last 90 days (or all the history there is, {historyDays} days so far). It sharpens as history builds; no seasonality yet.</div></div>
+            <div className="kpis">
+              <Kpi label="Projected to move out" value={money(fc.next30Value)} sub="next 30 days, at today’s prices" />
+              <Kpi label="Projected to buy to keep up" value={money(fc.toBuy)} sub="usage beyond warehouse + on order" />
+              <Kpi label="Order within 7 days" value={String(fc.orderSoon.length)} sub={fc.orderSoon.slice(0, 2).map((r) => name(r.item_id)).join(', ') || 'Nothing urgent'} tone={fc.orderSoon.length ? 'warn' : undefined} />
+            </div>
+          </div>
+          <div className="tbl"><table>
+            <thead><tr><th>Item</th><th className="num">Per week</th><th className="num">Have + on order</th><th className="num">Runs out</th><th className="num">Order by</th></tr></thead>
+            <tbody>
+              {fc.rows.slice(0, 15).map((r) => {
+                const late = r.orderBy && r.orderBy <= new Date(now.getTime() + 7 * DAY);
+                return (
+                  <tr key={r.item_id}>
+                    <td>{name(r.item_id)}<div className="small muted mono">{sku(r.item_id)}</div></td>
+                    <td className="num mono">{(r.perDay * 7).toFixed(r.perDay * 7 < 10 ? 1 : 0)}</td>
+                    <td className="num mono">{num(r.available)}</td>
+                    <td className="num mono">{r.runsOut ? (r.daysLeft! < 1 ? 'Now' : `${Math.round(r.daysLeft!)}d · ${r.runsOut.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`) : '—'}</td>
+                    <td className="num mono" style={late ? { color: 'var(--warn)', fontWeight: 800 } : undefined}>{r.orderBy ? (r.orderBy <= now ? 'Overdue' : r.orderBy.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) : '—'}</td>
+                  </tr>
+                );
+              })}
+              {!fc.rows.length && <tr><td colSpan={5} className="muted">Nothing has moved out yet to forecast from.</td></tr>}
+            </tbody>
+          </table></div>
         </section>
 
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -302,12 +357,12 @@ export default function Analytics() {
         </section>
 
         <section className="card flush">
-          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><h2>Dead stock</h2><div className="small muted">In the warehouse with nothing moved out in the last {k.deadWindow} days, biggest dollars first</div></div>
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><h2>Slowest movers (90 days)</h2><div className="small muted">In the warehouse, with at least 90 days of history: least moved out first, then most dollars sitting. Zero = dead stock.</div></div>
           <div className="tbl"><table>
-            <thead><tr><th>Item</th><th className="num">On hand</th><th className="num">$ tied up</th></tr></thead>
+            <thead><tr><th>Item</th><th className="num">Moved out (90d)</th><th className="num">On hand</th><th className="num">$ tied up</th></tr></thead>
             <tbody>
-              {k.dead.slice(0, 15).map((d) => <tr key={d.i.id}><td>{d.i.name}<div className="small muted mono">{d.i.sku}</div></td><td className="num mono">{num(d.wh)}</td><td className="num mono">{Number(d.i.unit_cost) > 0 ? money(d.value) : 'no cost'}</td></tr>)}
-              {!k.dead.length && <tr><td colSpan={3} className="muted">Everything in the warehouse has moved recently.</td></tr>}
+              {k.slow.slice(0, 15).map((d) => <tr key={d.item_id}><td>{d.i.name}<div className="small muted mono">{d.i.sku}</div></td><td className="num mono" style={d.moved <= 0 ? { color: 'var(--warn)', fontWeight: 800 } : undefined}>{num(d.moved)}</td><td className="num mono">{num(d.onHand)}</td><td className="num mono">{Number(d.i.unit_cost) > 0 ? money(d.value) : 'no cost'}</td></tr>)}
+              {!k.slow.length && <tr><td colSpan={4} className="muted">No item has 90 days of history yet{firstAt ? `. The first ones qualify around ${new Date(firstAt.getTime() + 90 * DAY).toLocaleDateString()}` : ''}. Until then, “slow” would just mean “new”.</td></tr>}
             </tbody>
           </table></div>
         </section>

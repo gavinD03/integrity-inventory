@@ -80,3 +80,23 @@ describe('dailyValues', () => {
     expect(monthlySpend(pts).map((m) => m.spent)).toEqual([0, 100]);
   });
 });
+
+import { forecast, slowMovers } from './analytics';
+describe('forecast and slow movers', () => {
+  it('projects usage, run-out and order-by dates', () => {
+    const now = new Date('2026-12-31T00:00:00Z');
+    const m = movements([T('1', 'load', '2026-12-01T00:00:00Z', [['a', 30]])]); // 30 pcs over ~30 days = 1/day
+    const f = forecast(m, now, 90, () => ({ warehouse: 10, onOrder: 5, leadDays: 5 }));
+    expect(f[0].perDay).toBeCloseTo(1, 1);
+    expect(f[0].daysLeft).toBeCloseTo(15, 0);
+    expect(Math.round((f[0].orderBy!.getTime() - now.getTime()) / 86_400_000)).toBe(10);
+  });
+  it('only judges items with enough history', () => {
+    const now = new Date('2026-12-31T00:00:00Z');
+    const m = movements([
+      T('1', 'receive', '2026-09-01T00:00:00Z', [['old', 5]], { from_location_id: null, to_location_id: 'w' }),
+      T('2', 'receive', '2026-12-01T00:00:00Z', [['new', 5]], { from_location_id: null, to_location_id: 'w' }),
+    ]);
+    expect(slowMovers(m, now, 90, () => 5, ['old', 'new']).map((x) => x.item_id)).toEqual(['old']);
+  });
+});

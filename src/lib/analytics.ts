@@ -213,3 +213,61 @@ export function monthlySpend(points: DayPoint[]) {
   const list = [...m.values()];
   return list.map((x, i) => ({ ...x, change: i ? pctChange(x.spent, list[i - 1].spent) : null }));
 }
+
+/** First day each item shows up in the ledger (any applied movement). */
+export function firstSeen(moves: Movement[]): Map<string, Date> {
+  const m = new Map<string, Date>();
+  for (const x of moves) { const d = m.get(x.item_id); if (!d || x.at < d) m.set(x.item_id, x.at); }
+  return m;
+}
+
+export type ForecastRow = {
+  item_id: string;
+  perDay: number;          // pieces leaving the warehouse per day
+  next30: number;          // projected pieces over the next 30 days
+  available: number;       // warehouse + on order
+  daysLeft: number | null; // until warehouse + on order runs out at this rate
+  runsOut: Date | null;
+  orderBy: Date | null;    // runsOut − lead time
+  basisDays: number;       // days of history the rate is based on
+};
+
+/**
+ * Usage forecast per item: average pieces leaving the warehouse per day over the last `lookback` days
+ * (or since the item first appeared, if newer), projected forward. A straight-line rate: no seasonality yet.
+ */
+export function forecast(
+  moves: Movement[], now: Date, lookback: number,
+  stock: (id: string) => { warehouse: number; onOrder: number; leadDays: number },
+): ForecastRow[] {
+  const from = new Date(now.getTime() - lookback * DAY);
+  const used = perItem(moves, 'out', from, now);
+  const seen = firstSeen(moves);
+  const rows: ForecastRow[] = [];
+  for (const [id, q] of used) {
+    if (q <= 0) continue;
+    const start = seen.get(id) && seen.get(id)! > from ? seen.get(id)! : from;
+    const basisDays = Math.max(7, (now.getTime() - start.getTime()) / DAY); // at least a week, so one busy day isn't a trend
+    const perDay = q / basisDays;
+    const s = stock(id);
+    const available = Math.max(0, s.warehouse) + Math.max(0, s.onOrder);
+    const daysLeft = perDay > 0 ? available / perDay : null;
+    const runsOut = daysLeft == null ? null : new Date(now.getTime() + daysLeft * DAY);
+    const orderBy = runsOut ? new Date(runsOut.getTime() - Math.max(0, s.leadDays) * DAY) : null;
+    rows.push({ item_id: id, perDay, next30: perDay * 30, available, daysLeft, runsOut, orderBy, basisDays: Math.round(basisDays) });
+  }
+  return rows.sort((a, b) => (a.daysLeft ?? Infinity) - (b.daysLeft ?? Infinity));
+}
+
+/**
+ * Slowest movers: items in the warehouse that have at least `days` of history, ranked by
+ * fewest pieces moved out in that window (then most dollars sitting). Newer items aren't judged yet.
+ */
+export function slowMovers(moves: Movement[], now: Date, days: number, onHand: (id: string) => number, ids: string[]) {
+  const since = new Date(now.getTime() - days * DAY);
+  const seen = firstSeen(moves);
+  const out = perItem(moves, 'out', since, now);
+  return ids
+    .filter((id) => onHand(id) > 0 && seen.has(id) && seen.get(id)! <= since)
+    .map((id) => ({ item_id: id, moved: Math.max(0, out.get(id) ?? 0), onHand: onHand(id) }));
+}
