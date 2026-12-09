@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useData } from '../../lib/data';
 import { minMax, orderQty, piecesLabel } from '../../lib/calc';
@@ -263,6 +263,13 @@ function AddItem({ rows, onAdd, scanTitle, placeholder }: { rows: Row[]; onAdd: 
 // ---------------- Reorder: build and place orders ----------------
 interface Draft { qty: number; include: boolean; manual: boolean }
 
+/** Supplier-level tick box: ticked = all items, dash = some, empty = none. */
+function GroupCheck({ all, some, label, onChange }: { all: boolean; some: boolean; label: string; onChange: (on: boolean) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (ref.current) ref.current.indeterminate = some && !all; }, [some, all]);
+  return <input ref={ref} type="checkbox" aria-label={label} checked={all} onChange={() => onChange(!all)} style={{ width: 20, height: 20 }} />;
+}
+
 function ReorderTab({ rows, openOrders, onPlaced, onChanged, receive }: {
   rows: Row[]; openOrders: PurchaseOrder[];
   onPlaced: (msg: string) => void; onChanged: () => Promise<void>; receive: (po?: string) => void;
@@ -321,8 +328,13 @@ function ReorderTab({ rows, openOrders, onPlaced, onChanged, receive }: {
         {lines.length === 0 && <div className="card muted">Nothing is low right now{openOrders.length ? ' (items already on order are counted)' : ''}. Search or scan above to order something anyway.</div>}
         {[...groups.entries()].map(([sid, list]) => (
           <div key={sid} className="card flush">
-            <div className="row" style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', justifyContent: 'space-between' }}>
-              <h2>{sid ? supplierName(sid) : 'No supplier set'}</h2>
+            <div className="row" style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', justifyContent: 'space-between', opacity: list.some((l) => l.include) ? 1 : 0.6 }}>
+              <label className="row" style={{ gap: 10, cursor: 'pointer', flexWrap: 'nowrap' }}>
+                <GroupCheck all={list.every((l) => l.include)} some={list.some((l) => l.include)} label={`Order everything from ${sid ? supplierName(sid) : 'no supplier'}`}
+                  onChange={(on) => setDraft((d) => { const n = { ...d }; for (const l of list) n[l.row.item.id] = { ...n[l.row.item.id], include: on }; return n; })} />
+                <h2>{sid ? supplierName(sid) : 'No supplier set'}</h2>
+                <span className="small muted">{list.filter((l) => l.include).length} of {list.length}</span>
+              </label>
               <span className="small muted">{money(list.filter((l) => l.include).reduce((t, l) => t + l.qty * (Number(l.row.item.unit_cost) || 0), 0))}</span>
             </div>
             {list.map(({ row: r, qty, include, manual }) => (
