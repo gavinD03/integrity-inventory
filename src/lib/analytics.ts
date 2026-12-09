@@ -1,0 +1,182 @@
+// Inventory analytics from the ticket ledger. Pure functions so they can be tested.
+//
+// Buckets (pieces, signed):
+//   out      = left the warehouse: loads to trucks and shop builds, minus returns to the warehouse
+//   used     = installed: job usage from trucks and shop builds
+//   received = deliveries into stock
+//   adjust   = count corrections (negative = shrink / loss, positive = found)
+// A reversal counts as the negative of the ticket it reverses. Pending or cancelled tickets don't count.
+
+export type LedgerTicket = {
+  id: string;
+  type: string;
+  status: string;
+  created_at: string;
+  from_location_id: string | null;
+  to_location_id: string | null;
+  reverses_ticket_id: string | null;
+  ticket_lines: { item_id: string; qty: number }[];
+};
+
+export type Bucket = 'out' | 'used' | 'received' | 'adjust';
+export type Movement = { item_id: string; at: Date; bucket: Bucket; qty: number };
+
+export function movements(tickets: LedgerTicket[]): Movement[] {
+  const byId = new Map(tickets.map((t) => [t.id, t]));
+  const out: Movement[] = [];
+  for (const t of tickets) {
+    if (t.status !== 'applied') continue;
+    let type = t.type;
+    let sign = 1;
+    let src = t;
+    if (t.type === 'reverse') {
+      const orig = t.reverses_ticket_id ? byId.get(t.reverses_ticket_id) : undefined;
+      if (!orig) continue;
+      type = orig.type; sign = -1; src = orig;
+    }
+    const at = new Date(t.created_at);
+    for (const l of t.ticket_lines ?? []) {
+      const q = Number(l.qty) * sign;
+      if (!q) continue;
+      const push = (bucket: Bucket, qty: number) => out.push({ item_id: l.item_id, at, bucket, qty });
+      if (type === 'load') push('out', q);
+      else if (type === 'build') { push('out', q); push('used', q); }
+      else if (type === 'return') push('out', -q);
+      else if (type === 'job') push('used', q);
+      else if (type === 'receive') push('received', q);
+      else if (type === 'adjust') push('adjust', src.to_location_id ? q : -q);
+    }
+  }
+  return out;
+}
+
+export const DAY = 86_400_000;
+
+/** Monday 00:00 of the week containing d (local time). */
+export function weekStart(d: Date): Date {
+  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const dow = (x.getDay() + 6) % 7;
+  x.setDate(x.getDate() - dow);
+  return x;
+}
+
+export type Period = { key: string; label: string; start: Date; end: Date };
+
+/** The last n months (or weeks), oldest first, ending with the current one. */
+export function periods(kind: 'month' | 'week', n: number, now = new Date()): Period[] {
+  const list: Period[] = [];
+  for (let k = n - 1; k >= 0; k--) {
+    if (kind === 'month') {
+      const start = new Date(now.getFullYear(), now.getMonth() - k, 1);
+      const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+      list.push({ key: `${start.getFullYear()}-${start.getMonth() + 1}`, label: start.toLocaleDateString(undefined, { month: 'short', year: '2-digit' }), start, end });
+    } else {
+      const start = weekStart(new Date(now.getTime() - k * 7 * DAY));
+      const end = new Date(start.getTime() + 7 * DAY);
+      list.push({ key: start.toISOString().slice(0, 10), label: start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), start, end });
+    }
+  }
+  return list;
+}
+
+/** Sum of a bucket per period, in pieces and in dollars (at each item's current cost). */
+export function series(moves: Movement[], ps: Period[], bucket: Bucket, cost: (id: string) => number) {
+  return ps.map((p) => {
+    let units = 0; let value = 0;
+    for (const m of moves) if (m.bucket === bucket && m.at >= p.start && m.at < p.end) { units += m.qty; value += m.qty * cost(m.item_id); }
+    return { ...p, units, value };
+  });
+}
+
+/** Per-item totals of a bucket inside [from, to). */
+export function perItem(moves: Movement[], bucket: Bucket, from: Date, to: Date): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const x of moves) if (x.bucket === bucket && x.at >= from && x.at < to) m.set(x.item_id, (m.get(x.item_id) ?? 0) + x.qty);
+  return m;
+}
+
+export type Trend = { item_id: string; prev: number; now: number; change: number; pct: number | null };
+
+/**
+ * Rising and falling products: this window vs the window before it.
+ * Only items that moved at least `minUnits` across both windows, so one stray piece isn't a "trend".
+ */
+export function trends(moves: Movement[], bucket: Bucket, now: Date, days: number, minUnits = 3): { rising: Trend[]; falling: Trend[] } {
+  const cur = perItem(moves, bucket, new Date(now.getTime() - days * DAY), now);
+  const prev = perItem(moves, bucket, new Date(now.getTime() - 2 * days * DAY), new Date(now.getTime() - days * DAY));
+  const ids = new Set([...cur.keys(), ...prev.keys()]);
+  const all: Trend[] = [...ids].map((id) => {
+    const a = prev.get(id) ?? 0; const b = cur.get(id) ?? 0;
+    return { item_id: id, prev: a, now: b, change: b - a, pct: a > 0 ? (b - a) / a : null };
+  }).filter((t) => Math.abs(t.prev) + Math.abs(t.now) >= minUnits && t.change !== 0);
+  return {
+    rising: all.filter((t) => t.change > 0).sort((x, y) => y.change - x.change),
+    falling: all.filter((t) => t.change < 0).sort((x, y) => x.change - y.change),
+  };
+}
+
+/** Percent change, or null when there's nothing to compare against. */
+export const pctChange = (now: number, prev: number) => (prev ? (now - prev) / Math.abs(prev) : null);
+
+export type DayPoint = { day: Date; warehouse: number; total: number; spentCum: number; spent: number };
+
+/**
+ * Day-by-day dollar values from `start` to today:
+ *   warehouse = value sitting in the warehouse at the end of that day
+ *   total     = value of everything the company owns (warehouse + trucks)
+ *   spent     = value received that day; spentCum = running total since `start`
+ * Values are rebuilt backwards from what's on hand now, so the last point always matches today's real stock.
+ * Everything is priced at each item's current cost.
+ */
+export function dailyValues(
+  tickets: LedgerTicket[], warehouseId: string | undefined, start: Date, now: Date,
+  onHandNow: { warehouse: number; total: number }, cost: (id: string) => number,
+): DayPoint[] {
+  const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  const delta = new Map<string, { wh: number; tot: number; spent: number }>();
+  for (const t of tickets) {
+    if (t.status !== 'applied') continue;
+    const k = dayKey(new Date(t.created_at));
+    const d = delta.get(k) ?? { wh: 0, tot: 0, spent: 0 };
+    for (const l of t.ticket_lines ?? []) {
+      const v = Number(l.qty) * cost(l.item_id);
+      if (t.to_location_id === warehouseId && warehouseId) d.wh += v;
+      if (t.from_location_id === warehouseId && warehouseId) d.wh -= v;
+      if (t.to_location_id && !t.from_location_id) d.tot += v;
+      if (t.from_location_id && !t.to_location_id) d.tot -= v;
+      if (t.type === 'receive') d.spent += v;
+      if (t.type === 'reverse' && !t.to_location_id && t.from_location_id === warehouseId) {
+        // A reversed delivery takes the spend back out.
+        const orig = tickets.find((x) => x.id === t.reverses_ticket_id);
+        if (orig?.type === 'receive') d.spent -= v;
+      }
+    }
+    delta.set(k, d);
+  }
+  const days: Date[] = [];
+  for (let d = new Date(start.getFullYear(), start.getMonth(), start.getDate()); d <= now; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) days.push(d);
+  // Walk backwards from today's values.
+  const pts: DayPoint[] = new Array(days.length);
+  let wh = onHandNow.warehouse; let tot = onHandNow.total;
+  for (let i = days.length - 1; i >= 0; i--) {
+    const dd = delta.get(dayKey(days[i]));
+    pts[i] = { day: days[i], warehouse: wh, total: tot, spent: dd?.spent ?? 0, spentCum: 0 };
+    wh -= dd?.wh ?? 0; tot -= dd?.tot ?? 0;
+  }
+  let cum = 0;
+  for (const p of pts) { cum += p.spent; p.spentCum = cum; }
+  return pts;
+}
+
+/** Spending (received value) per calendar month, oldest first, with change vs the month before. */
+export function monthlySpend(points: DayPoint[]) {
+  const m = new Map<string, { label: string; start: Date; spent: number; endWarehouse: number }>();
+  for (const p of points) {
+    const k = `${p.day.getFullYear()}-${p.day.getMonth()}`;
+    const cur = m.get(k) ?? { label: p.day.toLocaleDateString(undefined, { month: 'short', year: 'numeric' }), start: new Date(p.day.getFullYear(), p.day.getMonth(), 1), spent: 0, endWarehouse: 0 };
+    cur.spent += p.spent; cur.endWarehouse = p.warehouse;
+    m.set(k, cur);
+  }
+  const list = [...m.values()];
+  return list.map((x, i) => ({ ...x, change: i ? pctChange(x.spent, list[i - 1].spent) : null }));
+}

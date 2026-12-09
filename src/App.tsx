@@ -21,6 +21,7 @@ import PrintBarcodes from './pages/print/PrintBarcodes';
 import PrintJobs from './pages/print/PrintJobs';
 import PrintTickets from './pages/print/PrintTickets';
 import PrintSystems from './pages/print/PrintSystems';
+import Analytics from './pages/office/Analytics';
 import QuotesPage from './pages/office/quotes/QuotesPage';
 import BuildBook from './pages/office/BuildBook';
 import Orders from './pages/office/Orders';
@@ -122,6 +123,7 @@ export default function App() {
           <Route path="/print/jobs" element={<PrintJobs />} />
           <Route path="/print/tickets" element={<PrintTickets />} />
           <Route path="/print/systems" element={<PrintSystems />} />
+          <Route path="/analytics" element={<Analytics />} />
           <Route path="/quotes" element={<QuotesPage />} />
         </Route>
         <Route path="/truck" element={<TechHome />} />

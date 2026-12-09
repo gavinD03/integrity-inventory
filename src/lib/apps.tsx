@@ -6,6 +6,7 @@ const I = ({ children }: { children: ReactNode }) => (
   <svg viewBox="0 0 24 24" width="100%" height="100%" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
 );
 export const ICONS = {
+  chart: <I><path d="M4 20V4" /><path d="M4 20h16" /><path d="m7 15 4-4 3 3 5-6" /></I>,
   box: <I><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5z" /><path d="m3 7.5 9 4.5 9-4.5M12 12v9" /></I>,
   cart: <I><path d="M3 4h2l2.2 10.5a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2" /><circle cx="9" cy="19" r="1.4" /><circle cx="17" cy="19" r="1.4" /></I>,
   receive: <I><path d="M12 3v11m0 0-4-4m4 4 4-4" /><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" /></I>,
@@ -88,6 +89,12 @@ export const FOLDERS: FolderDef[] = [
     ],
   },
 ];
+
+/** Apps that sit on the home screen by themselves, outside any folder. */
+export const HOME_APPS: (AppDef & { color: string })[] = [
+  { id: 'analytics', label: 'Analytics', to: '/analytics', icon: 'chart', roles: M, color: 'linear-gradient(160deg, #1f3b5c, #0f1f33)' },
+];
+export const homeAppsFor = (roles: Role[]) => HOME_APPS.filter((a) => a.roles.some((r) => roles.includes(r)));
 
 /** Folders and apps any of these roles can open (empty folders are hidden). */
 export function foldersFor(roles: Role[]): FolderDef[] {

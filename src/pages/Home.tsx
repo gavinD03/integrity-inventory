@@ -1,6 +1,6 @@
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { useData } from '../lib/data';
-import { foldersFor, ICONS, type AppDef, type FolderDef } from '../lib/apps';
+import { foldersFor, homeAppsFor, ICONS, type AppDef, type FolderDef } from '../lib/apps';
 
 function AppIcon({ app, color }: { app: AppDef; color: string }) {
   return (
@@ -26,12 +26,13 @@ function FolderIcon({ folder }: { folder: FolderDef }) {
 export function HomeScreen() {
   const { me, roles } = useData();
   const folders = foldersFor(roles);
-  if (folders.length === 1) return <Navigate to={`/apps/${folders[0].id}`} replace />;
+  const solo = homeAppsFor(roles);
+  if (folders.length === 1 && !solo.length) return <Navigate to={`/apps/${folders[0].id}`} replace />;
   const hour = new Date().getHours();
   return (
     <main className="hs">
       <div className="hs-greet">{hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}, {(me.full_name ?? '').split(' ')[0]}</div>
-      <div className="hs-grid">{folders.map((f) => <FolderIcon key={f.id} folder={f} />)}</div>
+      <div className="hs-grid">{folders.map((f) => <FolderIcon key={f.id} folder={f} />)}{solo.map((a) => <AppIcon key={a.id} app={a} color={a.color} />)}</div>
     </main>
   );
 }
