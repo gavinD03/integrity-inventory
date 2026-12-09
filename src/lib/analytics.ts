@@ -271,3 +271,100 @@ export function slowMovers(moves: Movement[], now: Date, days: number, onHand: (
     .filter((id) => onHand(id) > 0 && seen.has(id) && seen.get(id)! <= since)
     .map((id) => ({ item_id: id, moved: Math.max(0, out.get(id) ?? 0), onHand: onHand(id) }));
 }
+
+export type Decision = { item_id: string; decision: 'approved' | 'declined'; new_usage: number; decided_at: string };
+export type UsageRec = {
+  item_id: string;
+  current: number;          // monthly usage on the item now
+  recommended: number;      // pieces per month from the last 90 days
+  sd: number;               // month-to-month spread (pieces), for safety stock
+  moved: number;            // pieces moved out in the basis window
+  basisDays: number;
+  confidence: 'low' | 'medium' | 'good';
+};
+
+/**
+ * Usage updates worth approving: where the last 90 days of real movement say an item's monthly usage
+ * is off by at least 20% (and at least 1 piece a month), or the item has no usage set yet.
+ * A declined recommendation stays hidden until the forecast moves another 25% from what was declined.
+ */
+export function usageRecommendations(
+  moves: Movement[], now: Date, items: { id: string; monthly_usage: number | null; active: boolean; strategy?: string }[],
+  decisions: Decision[],
+): UsageRec[] {
+  const window = 90;
+  const from = new Date(now.getTime() - window * DAY);
+  const seen = firstSeen(moves);
+  const lastDecision = new Map<string, Decision>();
+  for (const d of [...decisions].sort((a, b) => a.decided_at.localeCompare(b.decided_at))) lastDecision.set(d.item_id, d);
+  const out: UsageRec[] = [];
+  for (const it of items) {
+    if (!it.active || it.strategy === 'job') continue;
+    const start = seen.get(it.id) && seen.get(it.id)! > from ? seen.get(it.id)! : from;
+    const basisDays = Math.max(7, (now.getTime() - start.getTime()) / DAY);
+    // Weekly totals across the basis window, for the spread.
+    const weeks = Math.max(1, Math.round(basisDays / 7));
+    const wk = new Array(weeks).fill(0);
+    let moved = 0;
+    for (const m of moves) {
+      if (m.item_id !== it.id || m.bucket !== 'out' || m.at < start || m.at > now) continue;
+      moved += m.qty;
+      const i = Math.min(weeks - 1, Math.floor((m.at.getTime() - start.getTime()) / (7 * DAY)));
+      wk[i] += m.qty;
+    }
+    if (moved <= 0) continue;
+    const recommended = Math.round((moved / basisDays) * 30 * 10) / 10;
+    const mean = wk.reduce((a, b) => a + b, 0) / weeks;
+    const sdWeek = weeks > 1 ? Math.sqrt(wk.reduce((a, b) => a + (b - mean) ** 2, 0) / (weeks - 1)) : 0;
+    const sd = Math.round(sdWeek * Math.sqrt(30 / 7) * 10) / 10;
+    const current = Math.max(0, Number(it.monthly_usage) || 0);
+    const diff = Math.abs(recommended - current);
+    const off = current === 0 || (diff >= 1 && diff / Math.max(current, recommended) >= 0.2);
+    if (!off) continue;
+    const d = lastDecision.get(it.id);
+    if (d?.decision === 'declined' && d.new_usage > 0 && Math.abs(recommended - d.new_usage) / d.new_usage < 0.25) continue;
+    out.push({ item_id: it.id, current, recommended, sd, moved, basisDays: Math.round(basisDays), confidence: basisDays >= 60 ? 'good' : basisDays >= 30 ? 'medium' : 'low' });
+  }
+  return out.sort((a, b) => Math.abs(b.recommended - b.current) / Math.max(1, b.current) - Math.abs(a.recommended - a.current) / Math.max(1, a.current));
+}
+
+export type YoyMonth = { label: string; start: Date; thisYear: number; lastYear: number | null; change: number | null };
+export type YoyForecast = { label: string; start: Date; lastYear: number; forecast: number };
+
+/**
+ * Year over year, by calendar month, for one bucket (in dollars at recorded cost).
+ * Comparisons need the same month last year; the forecast for the next 3 months is
+ * "same month last year × growth", where growth = last 12 months ÷ the 12 before them.
+ * Returns ready = false until there are 13 months of history.
+ */
+export function yearOverYear(moves: Movement[], bucket: Bucket, now: Date, cost: (id: string) => number, historyStart: Date | null) {
+  const monthStart = (y: number, m: number) => new Date(y, m, 1);
+  const sumMonth = (start: Date) => {
+    const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+    let v = 0;
+    for (const m of moves) if (m.bucket === bucket && m.at >= start && m.at < end) v += valueOf(m, cost).value;
+    return v;
+  };
+  const readyOn = historyStart ? new Date(historyStart.getFullYear(), historyStart.getMonth() + 13, 1) : null;
+  const ready = !!readyOn && now >= readyOn;
+  const months: YoyMonth[] = [];
+  for (let k = 11; k >= 0; k--) {
+    const start = monthStart(now.getFullYear(), now.getMonth() - k);
+    const ly = monthStart(start.getFullYear() - 1, start.getMonth());
+    const lastYear = historyStart && ly >= monthStart(historyStart.getFullYear(), historyStart.getMonth()) ? sumMonth(ly) : null;
+    const thisYear = sumMonth(start);
+    months.push({ label: start.toLocaleDateString(undefined, { month: 'short', year: 'numeric' }), start, thisYear, lastYear, change: lastYear ? pctChange(thisYear, lastYear) : null });
+  }
+  const t12 = months.reduce((t, m) => t + m.thisYear, 0);
+  const p12 = months.every((m) => m.lastYear != null) ? months.reduce((t, m) => t + (m.lastYear ?? 0), 0) : null;
+  const growth = p12 ? t12 / p12 : null;
+  const next: YoyForecast[] = [];
+  if (ready && growth != null) {
+    for (let k = 1; k <= 3; k++) {
+      const start = monthStart(now.getFullYear(), now.getMonth() + k);
+      const lastYear = sumMonth(monthStart(start.getFullYear() - 1, start.getMonth()));
+      next.push({ label: start.toLocaleDateString(undefined, { month: 'short', year: 'numeric' }), start, lastYear, forecast: lastYear * growth });
+    }
+  }
+  return { ready, readyOn, months, growth, next, trailing12: t12, prior12: p12 };
+}

@@ -38,6 +38,8 @@ export interface Settings {
   quote_gap_flag_pct: number;
   /** Shop "Already built" also takes the parts out of stock. Default off. */
   already_built_deducts?: boolean;
+  /** Inventory turns per year to aim for (Analytics). */
+  turnover_target?: number;
 }
 
 export interface Item {

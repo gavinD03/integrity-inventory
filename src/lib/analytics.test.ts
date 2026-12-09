@@ -100,3 +100,38 @@ describe('forecast and slow movers', () => {
     expect(slowMovers(m, now, 90, () => 5, ['old', 'new']).map((x) => x.item_id)).toEqual(['old']);
   });
 });
+
+import { usageRecommendations } from './analytics';
+describe('usage recommendations', () => {
+  const now = new Date('2026-12-31T00:00:00Z');
+  const m = movements([T('1', 'load', '2026-10-05T00:00:00Z', [['a', 30], ['b', 30]]), T('2', 'load', '2026-12-01T00:00:00Z', [['a', 60], ['b', 60]])]);
+  const items = [{ id: 'a', monthly_usage: 5, active: true }, { id: 'b', monthly_usage: 30, active: true }];
+  it('recommends when usage is off by 20%+, skips when close', () => {
+    const r = usageRecommendations(m, now, items, []);
+    expect(r.map((x) => x.item_id)).toEqual(['a']); // ~31/mo: b (30) is already within 20%
+    expect(r[0].recommended).toBe(31); // 90 pcs over the 87 days since it first appeared
+  });
+  it('a decline hides it until the forecast moves 25% more', () => {
+    expect(usageRecommendations(m, now, items, [{ item_id: 'a', decision: 'declined', new_usage: 29, decided_at: '2026-12-30' }])).toEqual([]);
+    expect(usageRecommendations(m, now, items, [{ item_id: 'a', decision: 'declined', new_usage: 15, decided_at: '2026-12-30' }]).length).toBe(1);
+  });
+});
+
+import { yearOverYear } from './analytics';
+describe('year over year', () => {
+  it('waits for 13 months, then forecasts same month last year × growth', () => {
+    const tk: LedgerTicket[] = [];
+    for (let m = 0; m < 24; m++) {
+      const d = new Date(2025, m, 15); // Jan 2025 .. Dec 2026
+      tk.push(T(`t${m}`, 'load', d.toISOString(), [['a', m < 12 ? 10 : 12]])); // 20% growth in year two
+    }
+    const mv = movements(tk);
+    const early = yearOverYear(mv, 'loaded', new Date(2025, 6, 20), () => 1, new Date(2025, 0, 15));
+    expect(early.ready).toBe(false);
+    const y = yearOverYear(mv, 'loaded', new Date(2026, 11, 20), () => 1, new Date(2025, 0, 15));
+    expect(y.ready).toBe(true);
+    expect(y.growth).toBeCloseTo(1.2, 5);
+    expect(y.months.at(-1)!.change).toBeCloseTo(0.2, 5);
+    expect(y.next[0].forecast).toBeCloseTo(14.4, 5); // Jan 2027 = Jan 2026 (12) × 1.2 growth
+  });
+});

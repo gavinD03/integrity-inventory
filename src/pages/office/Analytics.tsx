@@ -6,7 +6,7 @@ import { useOrders } from '../../lib/orders';
 import { minMax } from '../../lib/calc';
 import { readiness } from '../../lib/readiness';
 import { money } from '../../lib/format';
-import { DAY, dailyValues, forecast, monthlySpend, movements, pctChange, perItem, periods, series, slowMovers, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
+import { DAY, dailyValues, forecast, usageRecommendations, yearOverYear, type Decision, type UsageRec, monthlySpend, movements, pctChange, perItem, periods, series, slowMovers, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
 import { systemCost, useBuildBook } from '../../lib/build';
 import StockChart from '../../components/StockChart';
 import { ErrorMsg } from '../../components/ui';
@@ -22,8 +22,8 @@ const pct = (p: number | null) => (p == null ? '—' : `${p > 0 ? '+' : ''}${Mat
  * On screen only: the page hides itself when printed.
  */
 export default function Analytics() {
-  const { items, itemById, qty, warehouse, trucks, settings } = useData();
-  const { orders: allOrders, openOrders, onOrder } = useOrders();
+  const { items, itemById, qty, warehouse, trucks, settings, refresh } = useData();
+  const { openOrders, onOrder } = useOrders();
   const [tickets, setTickets] = useState<LedgerTicket[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,6 +32,14 @@ export default function Analytics() {
   const [metric, setMetric] = useState<'value' | 'units'>('value');
   const [show, setShow] = useState({ purchased: true, loaded: true, sold: true });
   const book = useBuildBook();
+  const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [busyRec, setBusyRec] = useState<string | null>(null);
+  const [recMsg, setRecMsg] = useState<string | null>(null);
+  const loadDecisions = async () => {
+    const { data } = await supabase.from('forecast_decisions').select('item_id, decision, new_usage, decided_at').order('decided_at');
+    setDecisions((data ?? []) as Decision[]);
+  };
+  useEffect(() => { loadDecisions(); }, []);
 
   useEffect(() => {
     (async () => {
@@ -91,16 +99,6 @@ export default function Analytics() {
       .map((x) => ({ ...x, i: itemById(x.item_id)!, value: x.onHand * cost(x.item_id) }))
       .sort((a, b) => a.moved - b.moved || b.value - a.value);
     const dead = slow.filter((x) => x.moved <= 0);
-    // More KPIs
-    const truckStock = trucks.map((t) => ({ t, value: active.reduce((s2, i) => s2 + qty(i.id, t.id) * cost(i.id), 0) })).sort((a, b) => b.value - a.value);
-    const truckValue = truckStock.reduce((s2, x) => s2 + x.value, 0);
-    let loadedPcs = 0; let returnedPcs = 0;
-    for (const m of moves) if (m.at >= new Date(now.getTime() - 90 * DAY) && m.bucket === 'loaded') { if (m.qty > 0) loadedPcs += m.qty; else returnedPcs -= m.qty; }
-    const returnRate = loadedPcs > 0 ? returnedPcs / loadedPcs : null;
-    const shrinkPct = invValue > 0 ? adj.v / invValue : null;
-    const carrying = invValue * 0.25;
-    const closed = allOrders.filter((o) => o.closed_at && o.status !== 'cancelled');
-    const actualLead = closed.length ? closed.reduce((s2, o) => s2 + (new Date(o.closed_at!).getTime() - new Date(o.created_at).getTime()) / DAY, 0) / closed.length : null;
     const openPoValue = openOrders.reduce((t, o) => t + o.lines.reduce((s, l) => s + Math.max(0, l.qty_ordered - l.qty_received) * (Number(l.unit_cost) || cost(l.item_id)), 0), 0);
     const noCost = active.filter((i) => !(Number(i.unit_cost) > 0)).length;
     // Missing prices that matter: unpriced items that are on hand or moved in the last 90 days.
@@ -111,7 +109,7 @@ export default function Analytics() {
       .map((i) => ({ i, onHand: qty(i.id, warehouse?.id) + trucks.reduce((t, x) => t + qty(i.id, x.id), 0), moved: moved90.get(i.id) ?? 0 }))
       .filter((x) => x.onHand > 0 || x.moved > 0)
       .sort((a, b) => b.moved + b.onHand - (a.moved + a.onHand));
-    return { out, loaded, loadedPrev, rec, recPrev, used, usedPrev, adj, unpricedMoved, priceGaps, invValue, invUnits, whValue, turnover, daysOfSupply, lowItems, stockouts, dead, slow, truckStock, truckValue, returnRate, shrinkPct, carrying, actualLead, closedCount: closed.length, openPoValue, noCost, activeCount: active.length };
+    return { out, loaded, loadedPrev, rec, recPrev, used, usedPrev, adj, unpricedMoved, priceGaps, invValue, invUnits, whValue, turnover, daysOfSupply, lowItems, stockouts, dead, slow, openPoValue, noCost, activeCount: active.length };
   }, [moves, items, qty, warehouse, trucks, win, now, historyDays, onOrder, settings, openOrders]);
 
   // ----- Chart: purchased vs moved out vs sold, per month or week -----
@@ -167,6 +165,35 @@ export default function Analytics() {
     const orderSoon = rows.filter((r) => r.orderBy && r.orderBy <= soon);
     return { rows: [...rows].sort((a, b) => (a.orderBy?.getTime() ?? Infinity) - (b.orderBy?.getTime() ?? Infinity)), next30Value, toBuy, orderSoon };
   }, [moves, now, qty, warehouse, onOrder, itemById]);
+  const target = Number(settings.turnover_target) || 6;
+  async function editTarget() {
+    const v = window.prompt('Inventory turns per year to aim for (HVAC/plumbing contractors benchmark around 6; your min/max settings plan for about 10):', String(target));
+    if (v == null) return;
+    const n = Number(v);
+    if (!(n > 0 && n <= 52)) { setError('Target must be between 0 and 52 turns a year.'); return; }
+    const { error: e } = await supabase.from('app_settings').update({ turnover_target: n }).eq('id', 1);
+    if (e) setError(e.message); else await refresh();
+  }
+  const yoy = useMemo(() => ({
+    purchased: yearOverYear(moves, 'purchased', now, cost, firstAt),
+    loaded: yearOverYear(moves, 'loaded', now, cost, firstAt),
+    sold: yearOverYear(moves, 'sold', now, cost, firstAt),
+  }), [moves, now, firstAt]);
+  const recs = useMemo(() => usageRecommendations(moves, now, items, decisions), [moves, now, items, decisions]);
+  async function decide(list: UsageRec[], decision: 'approved' | 'declined') {
+    setBusyRec(list.length === 1 ? list[0].item_id : 'all'); setError(null); setRecMsg(null);
+    try {
+      for (const r of list) {
+        const { error: e } = await supabase.rpc('decide_forecast', { p_item: r.item_id, p_decision: decision, p_usage: r.recommended, p_sd: r.sd });
+        if (e) throw new Error(e.message);
+      }
+      await Promise.all([loadDecisions(), refresh()]);
+      setRecMsg(decision === 'approved'
+        ? `${list.length === 1 ? itemById(list[0].item_id)?.name ?? 'Item' : `${list.length} items`} updated. Min/max now follow the new usage, so Reorder picks up anything that's low.`
+        : `${list.length === 1 ? itemById(list[0].item_id)?.name ?? 'Item' : `${list.length} recommendations`} declined. ${list.length === 1 ? 'It' : 'They'} won't come back unless usage moves another 25%.`);
+    } catch (e) { setError((e as Error).message); }
+    setBusyRec(null);
+  }
   const name = (id: string) => itemById(id)?.name ?? 'Archived item';
   const sku = (id: string) => itemById(id)?.sku ?? '';
 
@@ -207,6 +234,47 @@ export default function Analytics() {
           </section>
         )}
 
+        <section className="card flush">
+          <div className="row" style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <div>
+              <h2>Recommendations {recs.length > 0 && <span className="pill warn" style={{ marginLeft: 6 }}>{recs.length}</span>}</h2>
+              <div className="small muted">Monthly usage from the last 90 days of real movement, where it’s 20%+ off what the item says. Approve to update the item; its min/max and reorder point follow.</div>
+            </div>
+            {recs.length > 1 && (
+              <div className="row" style={{ gap: 8 }}>
+                <button className="btn sm" disabled={!!busyRec} onClick={() => decide(recs, 'declined')}>Decline all</button>
+                <button className="btn sm primary" disabled={!!busyRec} onClick={() => decide(recs, 'approved')}>{busyRec === 'all' ? 'Saving…' : `Approve all ${recs.length}`}</button>
+              </div>
+            )}
+          </div>
+          {recMsg && <div className="ok-msg" style={{ margin: '10px 16px 0' }}>{recMsg}</div>}
+          <div className="tbl"><table>
+            <thead><tr><th>Item</th><th className="num">Usage now</th><th className="num">Recommended</th><th className="num">Min / max now → after</th><th>Based on</th><th></th></tr></thead>
+            <tbody>
+              {recs.map((r) => {
+                const it = itemById(r.item_id)!;
+                const before = minMax(it, settings);
+                const after = minMax({ ...it, monthly_usage: r.recommended, usage_sd: r.sd }, settings);
+                const up = r.recommended > r.current;
+                return (
+                  <tr key={r.item_id}>
+                    <td>{it.name}<div className="small muted mono">{it.sku}</div></td>
+                    <td className="num mono">{r.current ? `${r.current}/mo` : <span style={{ color: 'var(--warn)', fontWeight: 700 }}>not set</span>}</td>
+                    <td className="num mono" style={{ fontWeight: 800 }}><span className={up ? 'up' : 'down'}>{up ? '▲' : '▼'}</span> {r.recommended}/mo</td>
+                    <td className="num mono">{before.overridden || after.overridden ? <span className="small muted">manual min/max kept</span> : `${before.min}/${before.max} → ${after.min}/${after.max}`}</td>
+                    <td className="small">{num(r.moved)} pcs in {r.basisDays} days · <span className={r.confidence === 'low' ? 'down' : r.confidence === 'good' ? 'up' : ''}>{r.confidence === 'low' ? 'low confidence' : r.confidence === 'medium' ? 'medium confidence' : 'good confidence'}</span></td>
+                    <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+                      <button className="btn sm" disabled={!!busyRec} onClick={() => decide([r], 'declined')}>Decline</button>{' '}
+                      <button className="btn sm primary" disabled={!!busyRec} onClick={() => decide([r], 'approved')}>{busyRec === r.item_id ? 'Saving…' : 'Approve'}</button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!recs.length && <tr><td colSpan={6} className="muted">Nothing to review. Every moving item’s usage matches the last 90 days within 20%.</td></tr>}
+            </tbody>
+          </table></div>
+        </section>
+
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <h2>Spending vs warehouse value</h2>
           <StockChart points={daily} />
@@ -235,18 +303,15 @@ export default function Analytics() {
           <Kpi label="Moved out (loaded on trucks)" value={money(k.loaded.v)} sub={`${num(k.loaded.u)} pcs · ${pct(pctChange(k.loaded.v, k.loadedPrev.v))} vs prior ${win} days`} tone={tone(pctChange(k.loaded.v, k.loadedPrev.v))} />
           <Kpi label="Moved in (purchased)" value={money(k.rec.v)} sub={`${num(k.rec.u)} pcs · ${pct(pctChange(k.rec.v, k.recPrev.v))} vs prior ${win} days`} />
           <Kpi label="Inventory on hand" value={money(k.invValue)} sub={`${num(k.invUnits)} pcs · warehouse ${money(k.whValue)}`} />
-          <Kpi label="Turnover (per year)" value={k.turnover == null ? '—' : `${k.turnover.toFixed(1)}×`} sub={k.daysOfSupply == null ? 'Needs movement to calculate' : `≈ ${Math.round(k.daysOfSupply)} days of supply on hand`} />
+          <Kpi label={`Turnover (per year) · target ${target}×`} value={k.turnover == null ? '—' : `${k.turnover.toFixed(1)}×`}
+            tone={k.turnover == null ? undefined : k.turnover >= target ? 'up' : 'warn'}
+            sub={<>{k.turnover == null ? 'Needs movement to calculate' : `${k.turnover >= target ? 'On target' : `Below target (${Math.round(365 / target)} days of supply)`} · ≈ ${Math.round(k.daysOfSupply ?? 0)} days on hand`} · <button className="linklike" onClick={editTarget}>change target</button></>} />
           <Kpi label="At or below min" value={String(k.lowItems.length)} sub={<Link to="/inventory?tab=reorder">Open Reorder</Link>} tone={k.lowItems.length ? 'warn' : undefined} />
           <Kpi label="Out of stock (moving items)" value={String(k.stockouts.length)} sub={k.stockouts.slice(0, 2).map((i) => i.name).join(', ') || 'None'} tone={k.stockouts.length ? 'warn' : undefined} />
           <Kpi label="Dead stock (no movement 90 days)" value={k.slow.length ? money(k.dead.reduce((t, d) => t + d.value, 0)) : '—'} sub={k.slow.length ? `${k.dead.length} items sitting in the warehouse` : `Needs 90 days of history${firstAt ? ` (from ${new Date(firstAt.getTime() + 90 * DAY).toLocaleDateString()})` : ''}`} />
           <Kpi label="Count corrections" value={money(k.adj.v)} sub={`${num(k.adj.u)} pcs net · negative = shrink`} tone={k.adj.v < 0 ? 'warn' : undefined} />
           <Kpi label="Sold (used on jobs)" value={money(k.used.v)} sub={`${num(k.used.u)} pcs · ${pct(pctChange(k.used.v, k.usedPrev.v))} vs prior ${win} days`} />
           <Kpi label="On order (open POs)" value={money(k.openPoValue)} sub={`${openOrders.length} open order${openOrders.length === 1 ? '' : 's'}`} />
-          <Kpi label="Stock riding on trucks" value={money(k.truckValue)} sub={k.truckStock.filter((x) => x.value > 0).slice(0, 3).map((x) => `${x.t.name} ${money(x.value)}`).join(' · ') || 'Nothing on trucks'} />
-          <Kpi label="Return rate (90 days)" value={k.returnRate == null ? '—' : `${Math.round(k.returnRate * 100)}%`} sub="Pieces returned ÷ pieces loaded. High = trucks over-loaded" />
-          <Kpi label="Shrink (count corrections)" value={k.shrinkPct == null ? '—' : `${(k.shrinkPct * 100).toFixed(1)}%`} sub={`of inventory value, last ${win} days`} tone={k.shrinkPct != null && k.shrinkPct < 0 ? 'warn' : undefined} />
-          <Kpi label="Carrying cost (est. per year)" value={money(k.carrying)} sub="25% of inventory value: space, capital, damage, obsolescence" />
-          <Kpi label="Supplier lead time (actual)" value={k.actualLead == null ? '—' : `${k.actualLead.toFixed(1)} days`} sub={k.closedCount ? `Order placed → received, ${k.closedCount} orders` : 'No completed orders yet'} />
         </section>
 
         <section className="card flush">
@@ -365,11 +430,43 @@ export default function Analytics() {
           </table></div>
         </section>
 
+        <section className="card flush">
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
+            <h2>Year over year</h2>
+            <div className="small muted">Each month against the same month last year, and a 3-month forecast: same month last year × the growth of the last 12 months over the 12 before. This is the model that catches seasons.</div>
+          </div>
+          {!yoy.loaded.ready ? (
+            <div className="small" style={{ padding: 16 }}>
+              Needs 13 months of history. It switches on by itself around <b>{yoy.loaded.readyOn?.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) ?? 'next year'}</b>. Until then the 90-day forecast above is the best estimate.
+            </div>
+          ) : (
+            <>
+              <div className="tbl"><table>
+                <thead><tr><th>Month</th><th className="num">Purchased</th><th className="num">vs last year</th><th className="num">Moved out</th><th className="num">vs last year</th><th className="num">Sold</th><th className="num">vs last year</th></tr></thead>
+                <tbody>
+                  {yoy.loaded.months.slice().reverse().map((m, i, arr) => {
+                    const j = arr.length - 1 - i;
+                    const P = yoy.purchased.months[j]; const S = yoy.sold.months[j];
+                    const cell = (x: typeof m) => <><td className="num mono">{money(x.thisYear)}</td><td className={`num mono ${x.change != null && x.change > 0 ? 'up' : x.change != null && x.change < 0 ? 'down' : ''}`}>{pct(x.change)}</td></>;
+                    return <tr key={m.label}><td>{m.label}</td>{cell(P)}{cell(m)}{cell(S)}</tr>;
+                  })}
+                </tbody>
+              </table></div>
+              <div className="kpis" style={{ padding: 16 }}>
+                {yoy.loaded.next.map((n, i) => (
+                  <Kpi key={n.label} label={`Forecast ${n.label}`} value={money(n.forecast)} sub={`moved out · purchased ≈ ${money(yoy.purchased.next[i]?.forecast ?? 0)} · last year ${money(n.lastYear)}`} />
+                ))}
+                <Kpi label="12-month growth (moved out)" value={pct(yoy.loaded.growth == null ? null : yoy.loaded.growth - 1)} sub={`${money(yoy.loaded.trailing12)} vs ${money(yoy.loaded.prior12 ?? 0)} the year before`} />
+              </div>
+            </>
+          )}
+        </section>
+
         <section className="card small muted" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <b style={{ color: 'var(--ink)' }}>How these are counted</b>
           <span>Moved in = deliveries received. Moved out = loaded on trucks − returns from trucks. Sold = used on jobs (closed jobs + shop builds). Turnover and dead stock use everything that left the warehouse (loads + shop builds − returns). Reversed tickets cancel out; pending and cancelled tickets don’t count.</span>
           <span>Pricing: purchases are valued at what was paid, and anything that moved out or sold at its purchase price, both recorded on the ticket when it moved. Warehouse value always uses today’s price, rebuilt day by day from the ledger back from what’s on hand now. Moves from before price recording started use today’s price.</span>
-          <span>Turnover = dollars moved out per year ÷ dollars on hand (warehouse + trucks). Days of supply = dollars on hand ÷ dollars moved out per day.</span>
+          <span>Turnover target: HVAC and plumbing contractors are benchmarked around 6 turns a year; the median small business turns 3–5. Your min/max (30–45 days of supply) plans for about 10. Turnover = dollars moved out per year ÷ dollars on hand (warehouse + trucks). Days of supply = dollars on hand ÷ dollars moved out per day.</span>
           {k.noCost > 0 && <span>{k.noCost} of {k.activeCount} active items have no cost, so dollar figures run low. <Link to="/inventory-settings">Fill in prices</Link>.</span>}
         </section>
       </div>
