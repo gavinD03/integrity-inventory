@@ -11,7 +11,7 @@ import { systemCost, useBuildBook } from '../../lib/build';
 import StockChart from '../../components/StockChart';
 import { ErrorMsg } from '../../components/ui';
 
-type Window = 30 | 90;
+type Window = 90;
 type Grain = 'month' | 'week';
 
 const num = (n: number) => Math.round(n).toLocaleString();
@@ -27,8 +27,8 @@ export default function Analytics() {
   const [tickets, setTickets] = useState<LedgerTicket[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [win, setWin] = useState<Window>(30);
-  const [grain, setGrain] = useState<Grain>('month');
+  const win: Window = 90; // everything rolls on the last 90 days
+  const [grain, setGrain] = useState<Grain>('week');
   const [metric, setMetric] = useState<'value' | 'units'>('value');
   const [show, setShow] = useState({ purchased: true, loaded: true, sold: true });
   const book = useBuildBook();
@@ -116,7 +116,7 @@ export default function Analytics() {
 
   // ----- Chart: purchased vs moved out vs sold, per month or week -----
   const chart = useMemo(() => {
-    const ps = periods(grain, 12, now);
+    const ps = periods(grain, grain === 'week' ? 13 : 4, now).filter((p) => p.end > new Date(now.getTime() - 90 * DAY));
     const firstIdx = Math.max(0, firstAt ? ps.findIndex((p) => p.end > firstAt) : ps.length - 1);
     const pick = (b: 'purchased' | 'loaded' | 'sold') => series(moves, ps, b, cost).slice(firstIdx);
     return { labels: ps.slice(firstIdx).map((p) => p.label), purchased: pick('purchased'), loaded: pick('loaded'), sold: pick('sold') };
@@ -181,9 +181,7 @@ export default function Analytics() {
               {loaded ? (firstAt ? `History since ${firstAt.toLocaleDateString()} (${historyDays} days).` : 'No stock movement recorded yet.') : 'Loading the ledger…'} Warehouse value at today’s prices; purchases, moved-out and sold at what the stock cost.
             </p>
           </div>
-          <div className="chips" role="group" aria-label="Window">
-            {([30, 90] as Window[]).map((w) => <button key={w} className="chip" aria-pressed={win === w} onClick={() => setWin(w)}>Last {w} days</button>)}
-          </div>
+          <span className="pill grey" title="Every figure covers the last 90 days and moves forward each day">Rolling 90 days</span>
         </div>
         <ErrorMsg error={error} />
 
@@ -282,7 +280,7 @@ export default function Analytics() {
 
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <h2>Purchased vs moved out vs sold</h2>
+            <h2>Purchased vs moved out vs sold <span className="small muted" style={{ fontWeight: 400 }}>· last 90 days</span></h2>
             <div className="row" style={{ gap: 8 }}>
               <div className="chips" role="group" aria-label="Grouping">
                 <button className="chip" aria-pressed={grain === 'month'} onClick={() => setGrain('month')}>By month</button>

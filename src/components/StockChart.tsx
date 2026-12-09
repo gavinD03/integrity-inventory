@@ -14,7 +14,7 @@ const RANGES = [
 
 /** Stock-market style line chart: range buttons, crosshair readout, change over the range. */
 export default function StockChart({ points }: { points: DayPoint[] }) {
-  const [range, setRange] = useState<(typeof RANGES)[number]['id']>('All');
+  const [range, setRange] = useState<(typeof RANGES)[number]['id']>('3M'); // rolling 90 days by default
   const [on, setOn] = useState<Record<Key, boolean>>({ warehouse: true, total: false, spentCum: true });
   const [hover, setHover] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
