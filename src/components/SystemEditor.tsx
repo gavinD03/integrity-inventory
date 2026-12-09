@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { must, supabase } from '../lib/supabase';
-import { JOB_TYPES, jobConflicts, SLOT, SLOTS_FOR, systemCost } from '../lib/build';
+import { JOB_TYPES, jobConflicts, SLOT, SLOTS_FOR, systemCost, verifyDoubles } from '../lib/build';
 import { useData } from '../lib/data';
 import { money } from '../lib/format';
 import { SECTIONS, type BuildComponent, type BuildSystem, type Conflict, type JobItemSlot, type JobType, type Section } from '../lib/types';
@@ -40,6 +40,7 @@ export default function SystemEditor({ system, components, conflicts, onSaved }:
   const warn = treatment ? jobConflicts(d.system_components.map((c) => c.component_id), conflicts, byId) : [];
   const changed = JSON.stringify(d) !== JSON.stringify(system);
   const { itemById } = useData();
+  const doubles = verifyDoubles({ system_components: treatment ? d.system_components : [], system_items: d.system_items }, byId);
   const cost = systemCost({ system_components: treatment ? d.system_components : [], system_items: d.system_items.filter((x) => x.item_id) }, byId, itemById);
 
   async function save() {
@@ -52,6 +53,7 @@ export default function SystemEditor({ system, components, conflicts, onSaved }:
     if (treatment && !comps.length) { setError('Pick at least one page (head, tank, finish or brine).'); return; }
     if (!treatment && !items.length) { setError('Pick at least one part for this system.'); return; }
     if (warn.length) { setError(warn.join('; ')); return; }
+    if (doubles.length) { setError(`${doubles.map((x) => `${itemById(x.item_id)?.name ?? 'A part'} is Verify on ${x.page}`).join('; ')}. Verify parts come installed on the head, so take them out of the system's items.`); return; }
     setBusy(true); setError(null);
     try {
       const row = { code, name: d.name.trim(), notes: d.notes?.trim() || null, active: d.active, job_type: type };
@@ -134,7 +136,10 @@ export default function SystemEditor({ system, components, conflicts, onSaved }:
           <h2>System cost</h2>
           <span className="mono" style={{ fontSize: 24, fontWeight: 700 }}>{money(cost.total, true)}</span>
         </div>
-        <div className="small muted">Every part listed, at today’s prices: pulled from stock {money(cost.pulled, true)} + Verify parts {money(cost.verify, true)}. Verify parts on a prebuilt valve are usually already in the valve’s price, so the pulled figure is what this system actually costs you in stock.</div>
+        <div className="small muted">Everything this system pulls from stock, at today’s prices. Verify parts come installed on the head and are never bought again, so they don’t count{cost.onHead > 0 ? ` (they’d be ${money(cost.onHead, true)} if bought separately)` : ''}.</div>
+        {doubles.length > 0 && (
+          <div className="err small"><b>Bought twice:</b> {doubles.map((x) => `${itemById(x.item_id)?.name ?? 'A part'} (Verify on ${x.page})`).join(', ')} {doubles.length === 1 ? 'is' : 'are'} also in this system’s items. Take {doubles.length === 1 ? 'it' : 'them'} out: Verify parts come installed on the head.</div>
+        )}
         {cost.missing.length > 0 && (
           <div className="err small"><b>{cost.missing.length} part{cost.missing.length === 1 ? '' : 's'} with no price, so this cost is too low:</b> {cost.missing.map((id) => itemById(id)?.name ?? 'Unknown').join(', ')}</div>
         )}

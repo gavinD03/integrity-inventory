@@ -404,11 +404,10 @@ export function labelsForOrder(o: OrderWithJobs, byId: Map<string, BuildComponen
 }
 
 /**
- * What a system's listed parts are worth at today's prices:
- *   pulled = base units, add and swap parts, and the system's own items (what comes out of stock)
- *   verify = Verify parts (checked, not pulled; often already inside a prebuilt valve's price)
- *   total  = pulled + verify. Remove lines aren't parts of the system, so they don't count.
- * missing = parts with no price, so the total runs low until they're priced.
+ * What a system costs, at today's prices: everything pulled from stock (base units, add and swap parts,
+ * and the system's own items). Verify parts come installed on the head already, so they're never bought
+ * again and don't count; `onHead` is their value for reference only. Remove lines aren't counted either.
+ * missing = pulled parts with no price, so the cost runs low until they're priced.
  */
 export function systemCost(sys: Pick<BuildSystem, 'system_components' | 'system_items'>, byId: Map<string, BuildComponent>, itemById: (id: string) => Item | undefined) {
   let pulled = 0; let verify = 0;
@@ -416,7 +415,7 @@ export function systemCost(sys: Pick<BuildSystem, 'system_components' | 'system_
   const add = (id: string | null | undefined, q: number, kind: 'pulled' | 'verify') => {
     if (!id || !(q > 0)) return;
     const c = Number(itemById(id)?.unit_cost) || 0;
-    if (c <= 0) { missing.add(id); return; }
+    if (c <= 0) { if (kind === 'pulled') missing.add(id); return; }
     if (kind === 'pulled') pulled += c * q; else verify += c * q;
   };
   for (const sc of sys.system_components) {
@@ -429,5 +428,15 @@ export function systemCost(sys: Pick<BuildSystem, 'system_components' | 'system_
     }
   }
   for (const x of sys.system_items) add(x.item_id, Number(x.qty), 'pulled');
-  return { pulled, verify, total: pulled + verify, missing: [...missing] };
+  return { pulled, onHead: verify, total: pulled, missing: [...missing] };
+}
+
+/** Parts a system would buy twice: Verify (already installed) on one of its pages, but also pulled as a system item. */
+export function verifyDoubles(sys: Pick<BuildSystem, 'system_components' | 'system_items'>, byId: Map<string, BuildComponent>): { item_id: string; page: string }[] {
+  const onPage = new Map<string, string>();
+  for (const sc of sys.system_components) {
+    const c = byId.get(sc.component_id);
+    for (const p of c?.component_parts ?? []) if (p.action === 'verify' && p.item_id) onPage.set(p.item_id, c!.code);
+  }
+  return sys.system_items.filter((x) => x.item_id && onPage.has(x.item_id)).map((x) => ({ item_id: x.item_id, page: onPage.get(x.item_id)! }));
 }

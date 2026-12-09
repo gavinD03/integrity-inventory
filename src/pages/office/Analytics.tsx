@@ -284,20 +284,19 @@ export default function Analytics() {
         </div>
 
         <section className="card flush">
-          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><h2>System costs</h2><div className="small muted">Value of every part listed on each system, at today’s prices. Pulled = what comes out of stock; Verify = parts checked on the unit (often already inside a prebuilt valve’s price).</div></div>
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><h2>System costs</h2><div className="small muted">What each system pulls from stock, at today’s prices. Verify parts come installed on the head and are never bought again, so they aren’t in the cost.</div></div>
           <div className="tbl"><table>
-            <thead><tr><th>System</th><th className="num">Pulled</th><th className="num">Verify parts</th><th className="num">All parts listed</th><th>Missing prices</th></tr></thead>
+            <thead><tr><th>System</th><th className="num">System cost</th><th className="num">On the head already (not counted)</th><th>Missing prices</th></tr></thead>
             <tbody>
               {sysCosts.map((c) => (
                 <tr key={c.x.id}>
                   <td><span className="mono" style={{ fontWeight: 700 }}>{c.x.code}</span><div className="small muted">{c.x.name}</div></td>
-                  <td className="num mono">{money(c.pulled)}</td>
-                  <td className="num mono">{money(c.verify)}</td>
                   <td className="num mono" style={{ fontWeight: 700 }}>{money(c.total)}</td>
+                  <td className="num mono muted">{money(c.onHead)}</td>
                   <td className="small">{c.missing.length ? <span style={{ color: 'var(--warn)', fontWeight: 700 }}>{c.missing.length} part{c.missing.length === 1 ? '' : 's'}: {c.missing.slice(0, 3).map(name).join(', ')}{c.missing.length > 3 ? '…' : ''}</span> : <span className="muted">All priced</span>}</td>
                 </tr>
               ))}
-              {!sysCosts.length && <tr><td colSpan={5} className="muted">No active systems yet.</td></tr>}
+              {!sysCosts.length && <tr><td colSpan={4} className="muted">No active systems yet.</td></tr>}
             </tbody>
           </table></div>
         </section>
