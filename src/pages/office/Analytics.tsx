@@ -199,12 +199,13 @@ export default function Analytics() {
   const name = (id: string) => itemById(id)?.name ?? 'Archived item';
 
   // ----- Carrying value: which items tie up the most money on hand -----
+  const [carryIn, setCarryIn] = useState({ wh: true, tk: true });
   const carrying = useMemo(() => {
     const rows = items.filter((i) => i.active).map((i) => {
       const wh = qty(i.id, warehouse?.id);
       const tk = trucks.reduce((t, x) => t + qty(i.id, x.id), 0);
       const c = cost(i.id);
-      return { i, wh, tk, c, v: (wh + tk) * c };
+      return { i, wh, tk, c, v: ((carryIn.wh ? wh : 0) + (carryIn.tk ? tk : 0)) * c };
     }).filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
     const total = rows.reduce((t, x) => t + x.v, 0);
     let run = 0;
@@ -212,7 +213,7 @@ export default function Analytics() {
     const top = withShare.slice(0, 15);
     const for80 = withShare.findIndex((x) => x.cum >= 0.8) + 1;
     return { top, total, count: rows.length, for80 };
-  }, [items, qty, warehouse, trucks]);
+  }, [items, qty, warehouse, trucks, carryIn]);
 
   // ----- Ticket value: what each kind of stock move was worth, last 90 days -----
   const ticketValue = useMemo(() => {
@@ -437,17 +438,27 @@ export default function Analytics() {
 
         <section className="card flush">
           <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
-            <h2>Where the money sits <span className="small muted" style={{ fontWeight: 400 }}>· on hand now</span></h2>
-            <div className="small muted">{money(carrying.total)} across {num(carrying.count)} priced items in the warehouse and on trucks, at today's prices.{carrying.for80 > 0 ? ` ${carrying.for80} item${carrying.for80 === 1 ? ' holds' : 's hold'} 80% of it.` : ''}</div>
+            <div className="row" style={{ justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <h2>Where the money sits <span className="small muted" style={{ fontWeight: 400 }}>· on hand now</span></h2>
+              <div className="row" style={{ gap: 14 }}>
+                {([['wh', 'Warehouse'], ['tk', 'Trucks']] as const).map(([key, label]) => (
+                  <label key={key} className="row" style={{ gap: 6, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={carryIn[key]} onChange={(e) => setCarryIn({ ...carryIn, [key]: e.target.checked })} style={{ width: 18, height: 18 }} />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="small muted">{!carryIn.wh && !carryIn.tk ? 'Tick Warehouse, Trucks, or both.' : <>{money(carrying.total)} across {num(carrying.count)} priced items {carryIn.wh && carryIn.tk ? 'in the warehouse and on trucks' : carryIn.wh ? 'in the warehouse' : 'on trucks'}, at today's prices.</>}{carrying.for80 > 0 ? ` ${carrying.for80} item${carrying.for80 === 1 ? ' holds' : 's hold'} 80% of it.` : ''}</div>
           </div>
           <div className="tbl"><table>
-            <thead><tr><th>Item</th><th className="num">Warehouse</th><th className="num">Trucks</th><th className="num">Unit cost</th><th className="num">Value</th><th className="num">Share</th></tr></thead>
+            <thead><tr><th>Item</th>{carryIn.wh && <th className="num">Warehouse</th>}{carryIn.tk && <th className="num">Trucks</th>}<th className="num">Unit cost</th><th className="num">Value</th><th className="num">Share</th></tr></thead>
             <tbody>
               {carrying.top.map((x) => (
                 <tr key={x.i.id}>
                   <td><Link to={`/items/${x.i.id}`}>{x.i.name}</Link> <span className="small muted mono">{x.i.sku}</span></td>
-                  <td className="num">{num(x.wh)}</td>
-                  <td className="num">{num(x.tk)}</td>
+                  {carryIn.wh && <td className="num">{num(x.wh)}</td>}
+                  {carryIn.tk && <td className="num">{num(x.tk)}</td>}
                   <td className="num">{money(x.c)}</td>
                   <td className="num"><b>{money(x.v)}</b></td>
                   <td className="num">{Math.round(x.share * 100)}%</td>
