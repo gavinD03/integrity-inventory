@@ -10,7 +10,13 @@ import Scanner from '../../components/Scanner';
 import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import { ICONS, TRAINING_LIVE } from '../../lib/apps';
 import { jobTypeLabel, systemPullParts, useBuildBook } from '../../lib/build';
-import type { BuildSystem } from '../../lib/types';
+import type { JobType } from '../../lib/types';
+
+export type TruckJob = {
+  job_id: string; job_ref: string; order_id: string; order_number: number; customer_name: string | null; address: string | null;
+  install_date: string | null; order_status: string; seq: number; job_type: string | null; tech_name: string | null; built: boolean;
+  lines: { item_id: string; planned: number; loaded: number }[];
+};
 
 type SheetKind = null | 'load' | 'transfer' | 'return' | 'count' | 'done' | 'search';
 
@@ -39,11 +45,15 @@ export default function TechHome() {
   // Load truck by system: scan a system barcode, tick parts off as you grab them. Nothing moves until the load is submitted.
   const book = useBuildBook();
   const compById = useMemo(() => new Map(book.components.map((c) => [c.id, c])), [book.components]);
-  const [checklist, setChecklist] = useState<{ sys: BuildSystem; lines: { item_id: string; qty: number }[]; ticked: Set<string> } | null>(null);
+  type Checklist = { title: string; sub: string; notes?: string | null; empty: string; lines: { item_id: string; qty: number }[]; ticked: Set<string> };
+  const [checklist, setChecklist] = useState<Checklist | null>(null);
+  // Loading parts for one assigned job: the load ticket carries the job's reference.
+  const [loadJob, setLoadJob] = useState<TruckJob | null>(null);
+  const [jobs, setJobs] = useState<TruckJob[]>([]);
   const openSystem = (code: string) => {
     const sys = book.systems.find((x) => x.active && x.code.toUpperCase() === code.trim().toUpperCase());
     if (!sys) return false;
-    setChecklist({ sys, lines: systemPullParts(sys, compById).filter((l) => itemById(l.item_id)), ticked: new Set() });
+    setChecklist({ title: `${sys.code} checklist`, sub: `${sys.name} · ${jobTypeLabel(sys.job_type ?? 'treatment')}`, notes: sys.notes, empty: 'This system has no stock parts yet. Add them in Settings → Build book.', lines: systemPullParts(sys, compById).filter((l) => itemById(l.item_id)), ticked: new Set() });
     return true;
   };
   const tick = (itemId: string, n: number, on: boolean) => {
@@ -69,6 +79,8 @@ export default function TechHome() {
     setIncoming((inc.data as Ticket[]) ?? []);
     setRecent((rec.data as Ticket[]) ?? []);
     setAudit(((aud.data as Audit[]) ?? [])[0] ?? null);
+    const tj = await supabase.rpc('truck_jobs', { p_truck: truckId });
+    setJobs(((tj.data ?? []) as TruckJob[]).map((j) => ({ ...j, lines: (j.lines ?? []).map((l) => ({ ...l, planned: Number(l.planned), loaded: Number(l.loaded) })) })));
   }, [truckId]);
 
   useEffect(() => { loadExtras(); }, [loadExtras]);
@@ -77,7 +89,14 @@ export default function TechHome() {
     setPick({}); setOrder([]); setError(null); setSheet(k);
     if (k === 'transfer') setDest(trucks.find((t) => t.id !== truckId)?.id ?? null);
   };
-  const close = () => { setSheet(null); setPick({}); setOrder([]); setError(null); setChecklist(null); };
+  const close = () => { setSheet(null); setPick({}); setOrder([]); setError(null); setChecklist(null); setLoadJob(null); };
+  const openJobLoad = (j: TruckJob) => {
+    open('load');
+    setLoadJob(j);
+    const lines = j.lines.map((l) => ({ item_id: l.item_id, qty: Math.max(0, l.planned - l.loaded) })).filter((l) => l.qty > 0 && itemById(l.item_id));
+    setChecklist({ title: `Load ${j.job_ref}`, sub: `${j.customer_name ?? 'Customer'}${j.install_date ? ` · ${new Date(j.install_date + 'T12:00').toLocaleDateString()}` : ''}`,
+      notes: j.address, empty: 'Everything for this job is already loaded on your truck.', lines, ticked: new Set() });
+  };
 
   const fromTruck = sheet === 'transfer' || sheet === 'return';
   // Return can send back anything on the truck, including fittings loaded by the box.
@@ -107,6 +126,7 @@ export default function TechHome() {
         p_from: isT || isR ? truckId : warehouse.id,
         p_to: isT ? dest : isR ? warehouse.id : truckId,
         p_lines: chosen.map(([item_id, q]) => ({ item_id, qty: q })),
+        ...(type === 'load' && loadJob ? { p_job_ref: loadJob.job_ref } : {}),
       })) as { number: number };
       const code = ticketCode({ type, number: res.number });
       setDone({
@@ -115,7 +135,7 @@ export default function TechHome() {
           ? `Removed from ${truck?.name}. Waiting for ${locName(dest)} to confirm receipt.`
           : isR
             ? `Returned from ${truck?.name} to the warehouse.`
-            : `Moved from the warehouse to ${truck?.name}. The office can see this ticket now.`,
+            : `Moved from the warehouse to ${truck?.name}${loadJob ? ` for ${loadJob.job_ref}` : ''}. The office can see this ticket now.`,
       });
       setSheet('done');
       setPick({});
@@ -202,6 +222,32 @@ export default function TechHome() {
           </div>
         ))}
 
+        {jobs.length > 0 && (
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontWeight: 700, fontSize: 17 }}>My jobs</div>
+            {jobs.map((j) => {
+              const need = j.lines.reduce((t, l) => t + l.planned, 0);
+              const have = j.lines.reduce((t, l) => t + Math.min(l.planned, Math.max(0, l.loaded)), 0);
+              const allLoaded = need > 0 && have >= need;
+              return (
+                <div key={j.job_id} style={{ borderTop: '1px solid var(--line-2)', paddingTop: 10 }}>
+                  <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600 }}>{j.customer_name || 'Customer'} <span className="small muted mono">{j.job_ref}</span></div>
+                      <div className="small muted">{[j.install_date ? new Date(j.install_date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : null, jobTypeLabel((j.job_type ?? 'treatment') as JobType), j.address].filter(Boolean).join(' · ')}</div>
+                      <div className="small" style={{ marginTop: 2 }}>{need === 0 ? 'No install parts on this job' : allLoaded ? `All ${need} install parts loaded` : `${have} of ${need} install parts loaded`}{j.built ? ' · system built' : ''}</div>
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                    {need > 0 && !allLoaded && <button className="btn primary" onClick={() => openJobLoad(j)}>Load parts</button>}
+                    <Link className={`btn ${allLoaded || need === 0 ? 'primary' : ''}`} to={`/job?job=${j.job_id}${isManager && truckId ? `&truck=${truckId}` : ''}`}>Close job</Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {audit && (
           <div className="card">
             <div style={{ fontWeight: 600 }}>Audit #{audit.number} is open</div>
@@ -257,7 +303,7 @@ export default function TechHome() {
 
       {(sheet === 'load' || sheet === 'transfer' || sheet === 'return') && (
         <Sheet
-          title={sheet === 'load' ? 'Load truck' : sheet === 'return' ? 'Return to warehouse' : 'Transfer to another truck'}
+          title={sheet === 'load' ? (loadJob ? `Load ${loadJob.job_ref}` : 'Load truck') : sheet === 'return' ? 'Return to warehouse' : 'Transfer to another truck'}
           sub={sheet === 'load' ? `Warehouse → ${truck.name}` : sheet === 'return' ? `${truck.name} → Warehouse` : `${truck.name} → ${locName(dest)}`}
           onClose={close}
           foot={
@@ -318,13 +364,13 @@ export default function TechHome() {
         const all = checklist.lines.length > 0 && checklist.lines.every((l) => checklist.ticked.has(l.item_id));
         return (
           <Sheet
-            title={`${checklist.sys.code} checklist`}
-            sub={`${checklist.sys.name} · ${jobTypeLabel(checklist.sys.job_type ?? 'treatment')}`}
+            title={checklist.title}
+            sub={checklist.sub}
             onClose={() => setChecklist(null)}
             foot={<button className="btn primary block" onClick={() => setChecklist(null)}>Done · {checklist.ticked.size} of {checklist.lines.length} grabbed</button>}
           >
             <p className="small muted" style={{ margin: '4px 0 8px' }}>Tick each part as you grab it. Ticked parts go on this load ticket. Nothing leaves stock until you submit the load.</p>
-            {checklist.sys.notes && <div className="note small" style={{ marginBottom: 8 }}><b>System note:</b> {checklist.sys.notes}</div>}
+            {checklist.notes && <div className="note small" style={{ marginBottom: 8 }}><b>Note:</b> {checklist.notes}</div>}
             <label className="check" style={{ padding: '4px 0 8px' }}>
               <input type="checkbox" checked={all} onChange={(e) => checklist.lines.forEach((l) => { if (checklist.ticked.has(l.item_id) !== e.target.checked) tick(l.item_id, l.qty, e.target.checked); })} /> Grabbed everything
             </label>
@@ -344,7 +390,7 @@ export default function TechHome() {
                 </label>
               );
             })}
-            {!checklist.lines.length && <div className="small muted">This system has no stock parts yet. Add them in Settings → Build book.</div>}
+            {!checklist.lines.length && <div className="small muted">{checklist.empty}</div>}
           </Sheet>
         );
       })()}

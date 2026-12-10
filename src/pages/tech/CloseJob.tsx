@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useData } from '../../lib/data';
 import { must, supabase } from '../../lib/supabase';
@@ -6,6 +6,7 @@ import { ticketCode } from '../../lib/format';
 import { ErrorMsg, Stepper } from '../../components/ui';
 import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import type { Item } from '../../lib/types';
+import type { TruckJob } from './TechHome';
 
 interface Line { item_id: string; qty: number; serial: string }
 
@@ -19,6 +20,30 @@ export default function CloseJob() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [jobs, setJobs] = useState<TruckJob[]>([]);
+  const [job, setJob] = useState<TruckJob | null>(null);
+  const [installed, setInstalled] = useState(false);
+  const wantJob = params.get('job');
+
+  // Assigned jobs on this truck; opening one fills in every part attached to it.
+  useEffect(() => {
+    if (!truckId) return;
+    supabase.rpc('truck_jobs', { p_truck: truckId }).then(({ data }) => {
+      const list = ((data ?? []) as TruckJob[]).map((j) => ({ ...j, lines: (j.lines ?? []).map((l) => ({ ...l, planned: Number(l.planned), loaded: Number(l.loaded) })) }));
+      setJobs(list);
+      const pre = wantJob ? list.find((j) => j.job_id === wantJob) : undefined;
+      if (pre) pickJob(pre);
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [truckId, wantJob]);
+
+  function pickJob(j: TruckJob | null) {
+    setJob(j); setKitId(null);
+    if (!j) { setLines([]); setJobRef(''); return; }
+    setJobRef(`${j.job_ref}${j.customer_name ? ` · ${j.customer_name}` : ''}`);
+    // Start from what was loaded for the job, or what the job calls for if nothing was tagged to it.
+    setLines(j.lines.map((l) => ({ item_id: l.item_id, qty: l.loaded > 0 ? l.loaded : l.planned, serial: '' })).filter((l) => itemById(l.item_id)));
+  }
 
   const usable = items; // every part, fittings included, in individual pieces
 
@@ -46,6 +71,15 @@ export default function CloseJob() {
     if (!truckId) return;
     setBusy(true); setError(null);
     try {
+      if (job) {
+        const res = must(await supabase.rpc('close_job', {
+          p_job: job.job_id, p_lines: active.map((l) => ({ item_id: l.item_id, qty: l.qty, serial: l.serial })), p_note: null,
+        })) as { ticket: { number: number } | null; order_installed: boolean };
+        setInstalled(res.order_installed);
+        setDone(res.ticket ? ticketCode({ type: 'job', number: res.ticket.number }) : `${job.job_ref} closed`);
+        await refresh();
+        return;
+      }
       const res = must(await supabase.rpc('submit_ticket', {
         p_type: 'job', p_from: truckId, p_to: null, p_job_ref: jobRef,
         p_lines: active.map((l) => ({ item_id: l.item_id, qty: l.qty, serial: l.serial })),
@@ -67,7 +101,7 @@ export default function CloseJob() {
         <div className="tech-head"><div style={{ fontSize: 24, fontWeight: 700 }}>Job closed</div></div>
         <div className="tech-body" style={{ gap: 12 }}>
           <div className="mono" style={{ fontSize: 20, color: 'var(--accent)' }}>{done}</div>
-          <div className="ok-msg">{total} {total === 1 ? 'part' : 'parts'} deducted from {locName(truckId)}. Serial numbers are linked to this job.</div>
+          <div className="ok-msg">{total} {total === 1 ? 'part' : 'parts'} deducted from {locName(truckId)}. Serial numbers are linked to this job.{job ? ` ${job.job_ref} is closed.` : ''}{installed ? ' Every job on the order is closed, so the order is marked installed.' : ''}</div>
           <Link className="btn dark block" to={back}>Back to my truck</Link>
         </div>
       </div>
@@ -82,12 +116,32 @@ export default function CloseJob() {
         <div className="sub">{locName(truckId)} · parts come off your truck</div>
       </div>
       <div className="tech-body" style={{ gap: 12 }}>
-        <div className="field">
-          <label htmlFor="job">Job # or customer</label>
-          <input id="job" value={jobRef} onChange={(e) => setJobRef(e.target.value)} placeholder="e.g. 1042 – Smith" />
-        </div>
+        {jobs.length > 0 && (
+          <div className="field">
+            <div className="lbl">Close an assigned job</div>
+            <div className="chips">
+              {jobs.map((j) => (
+                <button key={j.job_id} className="chip" aria-pressed={job?.job_id === j.job_id} onClick={() => pickJob(job?.job_id === j.job_id ? null : j)}>
+                  {j.customer_name || j.job_ref} <span className="mono small">{j.job_ref}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
-        {kits.length > 0 && (
+        {job ? (
+          <div className="note small">
+            <div><b>{job.customer_name || 'Customer'}</b> · {job.job_ref}{job.address ? ` · ${job.address}` : ''}</div>
+            <div>Every part attached to this job is filled in below. Lower anything you didn’t use (it stays on your truck) and add anything extra.</div>
+          </div>
+        ) : (
+          <div className="field">
+            <label htmlFor="job">Job # or customer</label>
+            <input id="job" value={jobRef} onChange={(e) => setJobRef(e.target.value)} placeholder="e.g. 1042 – Smith" />
+          </div>
+        )}
+
+        {!job && kits.length > 0 && (
           <div className="field">
             <div className="lbl">Start from a kit</div>
             <div className="chips">
@@ -134,8 +188,8 @@ export default function CloseJob() {
       </div>
       <div className="tech-foot">
         <ErrorMsg error={error} />
-        <button className="btn primary block" disabled={busy || total === 0 || missingSerial} onClick={submit}>
-          {missingSerial ? 'Enter serial numbers to complete' : total === 0 ? 'Add parts used' : busy ? 'Submitting…' : `Complete job · deduct ${total} ${total === 1 ? 'part' : 'parts'}`}
+        <button className="btn primary block" disabled={busy || (total === 0 && !job) || missingSerial} onClick={submit}>
+          {missingSerial ? 'Enter serial numbers to complete' : total === 0 ? (job ? (busy ? 'Closing…' : `Close ${job.job_ref} · no parts used`) : 'Add parts used') : busy ? 'Submitting…' : job ? `Close ${job.job_ref} · deduct ${total} ${total === 1 ? 'part' : 'parts'}` : `Complete job · deduct ${total} ${total === 1 ? 'part' : 'parts'}`}
         </button>
       </div>
     </div>
