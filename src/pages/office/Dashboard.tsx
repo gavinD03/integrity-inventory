@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useData } from '../../lib/data';
 import { minMax, orderQty, piecesLabel } from '../../lib/calc';
 import { readiness } from '../../lib/readiness';
+import LockedAdjust from '../../components/LockedAdjust';
 import { openQty, poCode, useOrders, type PoLine, type PurchaseOrder } from '../../lib/orders';
 import { must, supabase } from '../../lib/supabase';
 import { money, parseCsvLine, when } from '../../lib/format';
@@ -47,6 +48,7 @@ export default function Dashboard() {
   const [msg, setMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [xlsxFile, setXlsxFile] = useState<File | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
 
   const rows: Row[] = useMemo(() => items.map((i) => {
     const mm = minMax(i, settings);
@@ -113,6 +115,7 @@ export default function Dashboard() {
         <h1>Inventory</h1>
         <div className="row">
           <input ref={fileRef} type="file" accept=".csv,text/csv,.xlsx" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) { if (/\.xlsx$/i.test(f.name)) setXlsxFile(f); else importCsv(f); } e.target.value = ''; }} />
+          <button className="btn" onClick={() => setAdjusting(true)}>🔒 Adjust</button>
           <button className="btn" onClick={() => fileRef.current?.click()}>Import items</button>
           <Link className="btn primary" to="/items/new">+ Add item</Link>
         </div>
@@ -148,6 +151,7 @@ export default function Dashboard() {
       )}
 
       {xlsxFile && <ItemImport file={xlsxFile} onClose={() => setXlsxFile(null)} />}
+      {adjusting && <LockedAdjust onClose={() => setAdjusting(false)} />}
     </main>
   );
 }
