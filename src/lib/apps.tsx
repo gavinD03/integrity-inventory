@@ -30,6 +30,7 @@ export const ICONS = {
   printer: <I><path d="M7 9V3h10v6" /><rect x="3" y="9" width="18" height="8" rx="1.5" /><path d="M7 14h10v7H7z" /><path d="M17.5 12h.01" /></I>,
   barcode: <I><path d="M4 5v14M7 5v14M10 5v14M14 5v14M17 5v14M20 5v14" /></I>,
   log: <I><rect x="5" y="3" width="14" height="18" rx="1.5" /><path d="M5 8h14M5 12h14M5 16h14M10 3v18" /></I>,
+  play: <I><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="m10 9 5 3-5 3z" fill="currentColor" /></I>,
   grid: <I><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></I>,
 };
 
@@ -93,6 +94,7 @@ export const FOLDERS: FolderDef[] = [
 /** Apps that sit on the home screen by themselves, outside any folder. */
 export const HOME_APPS: (AppDef & { color: string })[] = [
   { id: 'analytics', label: 'Analytics', to: '/analytics', icon: 'chart', roles: M, color: 'linear-gradient(160deg, #1f3b5c, #0f1f33)' },
+  { id: 'training', label: 'Training', to: '/training', icon: 'play', roles: M, color: 'linear-gradient(160deg, #c2410c, #7c2d12)' },
 ];
 export const homeAppsFor = (roles: Role[]) => HOME_APPS.filter((a) => a.roles.some((r) => roles.includes(r)));
 
