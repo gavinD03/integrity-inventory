@@ -36,3 +36,9 @@ create policy "training videos: managers replace" on storage.objects for update 
   using (bucket_id = 'training-videos' and (select public.is_manager()));
 create policy "training videos: managers remove" on storage.objects for delete to authenticated
   using (bucket_id = 'training-videos' and (select public.is_manager()));
+
+-- Slide decks (Training/Build Data): path = folder in the bucket, slides = file names in order.
+alter table public.training_videos add column if not exists kind text not null default 'video' check (kind in ('video','slides'));
+alter table public.training_videos add column if not exists slides text[];
+alter table public.training_videos add constraint training_slides_have_files check (kind <> 'slides' or coalesce(array_length(slides,1),0) > 0);
+update storage.buckets set allowed_mime_types = array['video/mp4','video/quicktime','video/webm','image/jpeg','image/png','image/webp'] where id = 'training-videos';

@@ -1,50 +1,60 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { ErrorMsg, Field, Sheet } from '../../components/ui';
 
 const BUCKET = 'training-videos';
+const SIGN_SECONDS = 60 * 60 * 6;
 
-interface Video { id: string; title: string; code: string | null; notes: string | null; path: string; size_bytes: number | null; created_at: string }
+interface Deck {
+  id: string; title: string; code: string | null; notes: string | null;
+  kind: 'slides' | 'video'; path: string; slides: string[] | null; size_bytes: number | null; created_at: string;
+}
 
-const mb = (n: number | null) => (n ? `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB` : '');
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const fileOf = (d: Deck, i: number) => `${d.path}/${d.slides![i]}`;
+const IMG = /\.(jpe?g|png|webp)$/i;
+const mime = (name: string) => (/\.png$/i.test(name) ? 'image/png' : /\.webp$/i.test(name) ? 'image/webp' : 'image/jpeg');
+const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 
-/** Training videos (managers only for now). Files live in a private bucket; playback uses short-lived signed links. */
+/** Training/Build Data: step-by-step build slides (managers only for now). Files live in a private bucket; viewing uses short-lived signed links. */
 export default function Training() {
-  const [videos, setVideos] = useState<Video[]>([]);
-  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [decks, setDecks] = useState<Deck[]>([]);
+  const [covers, setCovers] = useState<Record<string, string>>({});
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<Video | null>(null);
+  const [editing, setEditing] = useState<Deck | null>(null);
+  const [viewing, setViewing] = useState<Deck | null>(null);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.from('training_videos').select('*').order('code', { nullsFirst: false }).order('created_at', { ascending: false });
     if (error) { setError(error.message); setLoaded(true); return; }
-    const rows = (data ?? []) as Video[];
-    setVideos(rows);
-    if (rows.length) {
-      const signed = await supabase.storage.from(BUCKET).createSignedUrls(rows.map((r) => r.path), 60 * 60 * 6);
+    const rows = (data ?? []) as Deck[];
+    setDecks(rows);
+    const coverPaths = rows.map((d) => (d.kind === 'slides' && d.slides?.length ? fileOf(d, 0) : d.path));
+    if (coverPaths.length) {
+      const signed = await supabase.storage.from(BUCKET).createSignedUrls(coverPaths, SIGN_SECONDS);
       if (signed.error) setError(signed.error.message);
-      else setUrls(Object.fromEntries((signed.data ?? []).filter((s) => s.signedUrl && s.path).map((s) => [s.path as string, s.signedUrl as string])));
+      else setCovers(Object.fromEntries((signed.data ?? []).filter((s) => s.signedUrl && s.path).map((s) => [s.path as string, s.signedUrl as string])));
     }
     setLoaded(true);
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const codes = useMemo(() => [...new Set(videos.map((v) => v.code).filter(Boolean) as string[])].sort(), [videos]);
-  const shown = videos
+  const codes = useMemo(() => [...new Set(decks.map((v) => v.code).filter(Boolean) as string[])].sort(byName), [decks]);
+  const shown = decks
     .filter((v) => !code || v.code === code)
     .filter((v) => !search || `${v.title} ${v.code ?? ''} ${v.notes ?? ''}`.toLowerCase().includes(search.toLowerCase()));
 
-  async function remove(v: Video) {
+  async function remove(d: Deck) {
     setError(null);
-    const del = await supabase.from('training_videos').delete().eq('id', v.id);
+    const del = await supabase.from('training_videos').delete().eq('id', d.id);
     if (del.error) { setError(del.error.message); return; }
-    await supabase.storage.from(BUCKET).remove([v.path]);
+    const files = d.kind === 'slides' ? (d.slides ?? []).map((_, i) => fileOf(d, i)) : [d.path];
+    if (files.length) await supabase.storage.from(BUCKET).remove(files);
     setConfirmDel(null);
     load();
   }
@@ -53,12 +63,12 @@ export default function Training() {
     <main className="page" style={{ maxWidth: 1100 }}>
       <div className="page-head">
         <div>
-          <h1>Training</h1>
-          <p className="muted" style={{ margin: '6px 0 0' }}>How-to videos for building heads and systems. Only managers can see this for now.</p>
+          <h1>Training/Build Data</h1>
+          <p className="muted" style={{ margin: '6px 0 0' }}>Step-by-step build slides for heads and systems. Only managers can see this for now.</p>
         </div>
         <div className="row" style={{ gap: 10 }}>
-          <input className="inp" type="search" placeholder="Search videos" aria-label="Search videos" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 220 }} />
-          <button className="btn primary" onClick={() => setAdding(true)}>+ Add video</button>
+          <input className="inp" type="search" placeholder="Search" aria-label="Search training" value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 200 }} />
+          <button className="btn primary" onClick={() => setAdding(true)}>+ Add slides</button>
         </div>
       </div>
       {codes.length > 0 && (
@@ -68,91 +78,190 @@ export default function Training() {
         </div>
       )}
       <ErrorMsg error={error} />
-      {loaded && videos.length === 0 && (
-        <div className="card muted">No training videos yet. Tap <b>+ Add video</b> to upload one (MP4 from your phone or computer works).</div>
+      {loaded && decks.length === 0 && (
+        <div className="card muted">Nothing here yet. Tap <b>+ Add slides</b> and pick a slide .zip (like <span className="mono">H4-build-slides.zip</span>) or a set of images.</div>
       )}
-      {loaded && videos.length > 0 && shown.length === 0 && <div className="card muted">Nothing matches.</div>}
+      {loaded && decks.length > 0 && shown.length === 0 && <div className="card muted">Nothing matches.</div>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))', gap: 14 }}>
-        {shown.map((v) => (
-          <div key={v.id} className="card flush" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-            {urls[v.path]
-              ? <video src={`${urls[v.path]}#t=2`} controls playsInline preload="metadata" style={{ width: '100%', aspectRatio: '16 / 9', background: '#111', display: 'block' }} />
-              : <div style={{ aspectRatio: '16 / 9', background: '#1d2226', color: '#aab', display: 'grid', placeItems: 'center' }}>Loading…</div>}
-            <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-              <div className="row" style={{ gap: 8, alignItems: 'baseline' }}>
-                {v.code && <span className="pill dark-pill mono">{v.code}</span>}
-                <b style={{ minWidth: 0 }}>{v.title}</b>
-              </div>
-              {v.notes && <div className="small">{v.notes}</div>}
-              <div className="small muted">{day(v.created_at)}{v.size_bytes ? ` · ${mb(v.size_bytes)}` : ''}</div>
-              <div className="row" style={{ gap: 8, marginTop: 'auto', paddingTop: 6 }}>
-                <button className="btn sm" onClick={() => setEditing(v)}>Edit</button>
-                {confirmDel === v.id
-                  ? <><button className="btn sm danger" onClick={() => remove(v)}>Yes, delete</button><button className="btn sm" onClick={() => setConfirmDel(null)}>Cancel</button></>
-                  : <button className="btn sm danger" onClick={() => setConfirmDel(v.id)}>Delete</button>}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 320px), 1fr))', gap: 14 }}>
+        {shown.map((d) => {
+          const cover = covers[d.kind === 'slides' && d.slides?.length ? fileOf(d, 0) : d.path];
+          return (
+            <div key={d.id} className="card flush" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+              {d.kind === 'slides' ? (
+                <button type="button" onClick={() => setViewing(d)} aria-label={`Open ${d.title}`} style={{ all: 'unset', cursor: 'pointer', display: 'block', position: 'relative', aspectRatio: '16 / 9', background: '#1d2226' }}>
+                  {cover && <img src={cover} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
+                  <span style={{ position: 'absolute', right: 10, bottom: 10, background: 'rgba(0,0,0,.72)', color: '#fff', fontSize: 13, fontWeight: 700, padding: '4px 10px', borderRadius: 999 }}>▶ {d.slides?.length ?? 0} slides</span>
+                </button>
+              ) : cover
+                ? <video src={`${cover}#t=2`} controls playsInline preload="metadata" style={{ width: '100%', aspectRatio: '16 / 9', background: '#111', display: 'block' }} />
+                : <div style={{ aspectRatio: '16 / 9', background: '#1d2226' }} />}
+              <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+                <div className="row" style={{ gap: 8, alignItems: 'baseline' }}>
+                  {d.code && <span className="pill dark-pill mono">{d.code}</span>}
+                  <b style={{ minWidth: 0 }}>{d.title}</b>
+                </div>
+                {d.notes && <div className="small">{d.notes}</div>}
+                <div className="small muted">{day(d.created_at)}{d.kind === 'video' ? ' · video' : ''}</div>
+                <div className="row" style={{ gap: 8, marginTop: 'auto', paddingTop: 6 }}>
+                  {d.kind === 'slides' && <button className="btn sm primary" onClick={() => setViewing(d)}>Open</button>}
+                  <button className="btn sm" onClick={() => setEditing(d)}>Edit</button>
+                  {confirmDel === d.id
+                    ? <><button className="btn sm danger" onClick={() => remove(d)}>Yes, delete</button><button className="btn sm" onClick={() => setConfirmDel(null)}>Cancel</button></>
+                    : <button className="btn sm danger" onClick={() => setConfirmDel(d.id)}>Delete</button>}
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
-      {adding && <VideoSheet onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
-      {editing && <VideoSheet video={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+      {adding && <DeckSheet onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
+      {editing && <DeckSheet deck={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+      {viewing && <Viewer deck={viewing} onClose={() => setViewing(null)} />}
     </main>
   );
 }
 
-function VideoSheet({ video, onClose, onSaved }: { video?: Video; onClose: () => void; onSaved: () => void }) {
-  const [title, setTitle] = useState(video?.title ?? '');
-  const [code, setCode] = useState(video?.code ?? '');
-  const [notes, setNotes] = useState(video?.notes ?? '');
-  const [file, setFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
+/** Full-screen slide viewer: Back/Next, arrow keys, tap sides, swipe, fullscreen. */
+function Viewer({ deck, onClose }: { deck: Deck; onClose: () => void }) {
+  const n = deck.slides?.length ?? 0;
+  const [i, setI] = useState(0);
+  const [urls, setUrls] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const touch = useRef<number | null>(null);
+
+  useEffect(() => {
+    supabase.storage.from(BUCKET).createSignedUrls(deck.slides!.map((_, k) => fileOf(deck, k)), SIGN_SECONDS).then(({ data, error }) => {
+      if (error) setError(error.message);
+      else setUrls((data ?? []).map((s) => s.signedUrl ?? ''));
+    });
+  }, [deck]);
+  const go = useCallback((d: number) => setI((x) => Math.max(0, Math.min(n - 1, x + d))), [n]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); go(1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); go(-1); }
+      else if (e.key === 'Escape' && !document.fullscreenElement) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [go, onClose]);
+  useEffect(() => { if (urls[i + 1]) { const im = new Image(); im.src = urls[i + 1]; } }, [i, urls]);
+
+  const full = () => {
+    const el = box.current; if (!el) return;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else el.requestFullscreen?.().catch(() => {});
+  };
+
+  return (
+    <div ref={box} role="dialog" aria-modal="true" aria-label={deck.title}
+      style={{ position: 'fixed', inset: 0, zIndex: 60, background: '#111518', color: '#fff', display: 'flex', flexDirection: 'column' }}
+      onTouchStart={(e) => { touch.current = e.touches[0].clientX; }}
+      onTouchEnd={(e) => { const s = touch.current; touch.current = null; if (s == null) return; const dx = e.changedTouches[0].clientX - s; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); }}>
+      <div className="row" style={{ justifyContent: 'space-between', padding: '10px 14px', gap: 10 }}>
+        <div className="row" style={{ gap: 8, minWidth: 0 }}>
+          {deck.code && <span className="pill mono" style={{ background: '#fff', color: '#111' }}>{deck.code}</span>}
+          <b style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{deck.title}</b>
+        </div>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn sm" onClick={full}>Fullscreen</button>
+          <button className="btn sm" onClick={onClose} aria-label="Close">Close</button>
+        </div>
+      </div>
+      <div style={{ flex: 1, minHeight: 0, display: 'grid', placeItems: 'center', padding: '0 10px' }} onClick={(e) => { const r = (e.currentTarget as HTMLDivElement).getBoundingClientRect(); go(e.clientX - r.left > r.width / 3 ? 1 : -1); }}>
+        {error ? <div>{error}</div> : urls[i]
+          ? <img src={urls[i]} alt={`Slide ${i + 1} of ${n}`} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 8, userSelect: 'none' }} draggable={false} />
+          : <div style={{ opacity: .7 }}>Loading…</div>}
+      </div>
+      <div className="row" style={{ justifyContent: 'center', gap: 14, padding: '12px 14px 16px' }}>
+        <button className="btn" onClick={() => go(-1)} disabled={i === 0} style={{ minWidth: 110 }}>◀ Back</button>
+        <span style={{ minWidth: 90, textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{i + 1} / {n}</span>
+        <button className="btn primary" onClick={() => go(1)} disabled={i >= n - 1} style={{ minWidth: 110 }}>Next ▶</button>
+      </div>
+    </div>
+  );
+}
+
+function DeckSheet({ deck, onClose, onSaved }: { deck?: Deck; onClose: () => void; onSaved: () => void }) {
+  const [title, setTitle] = useState(deck?.title ?? '');
+  const [code, setCode] = useState(deck?.code ?? '');
+  const [notes, setNotes] = useState(deck?.notes ?? '');
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  function pick(f: File | null) {
-    setFile(f);
-    if (f && !title.trim()) setTitle(f.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' '));
-    const m = f?.name.match(/\b([HTFBS]\d{1,2})\b/i);
-    if (f && m && !code) setCode(m[1].toUpperCase());
+  function pick(list: FileList | null) {
+    const fs = [...(list ?? [])];
+    setFiles(fs);
+    const first = fs[0]?.name ?? '';
+    const m = first.match(/(?:^|[^A-Za-z0-9])([HTFBS]\d{1,2})(?=[^0-9]|$)/i);
+    if (m && !code) setCode(m[1].toUpperCase());
+    if (fs.length === 1 && /\.zip$/i.test(first) && !title.trim()) setTitle(m ? `How to build ${m[1].toUpperCase()}` : first.replace(/\.zip$/i, '').replace(/[-_]+/g, ' '));
+  }
+
+  /** Turns the picked files (one .zip or several images) into ordered image blobs. */
+  async function slidesFrom(fs: File[]): Promise<{ name: string; blob: Blob }[]> {
+    if (fs.length === 1 && /\.zip$/i.test(fs[0].name)) {
+      const { default: JSZip } = await import('jszip');
+      const zip = await JSZip.loadAsync(fs[0]);
+      const entries = Object.values(zip.files).filter((f) => !f.dir && IMG.test(f.name) && !f.name.split('/').pop()!.startsWith('.') && !f.name.includes('__MACOSX'));
+      entries.sort((a, b) => byName(a.name, b.name));
+      return Promise.all(entries.map(async (f) => ({ name: f.name.split('/').pop()!, blob: new Blob([await f.async('arraybuffer')], { type: mime(f.name) }) })));
+    }
+    return fs.filter((f) => IMG.test(f.name)).sort((a, b) => byName(a.name, b.name)).map((f) => ({ name: f.name, blob: f }));
   }
 
   async function save() {
     setError(null);
     if (!title.trim()) { setError('Give it a title.'); return; }
-    if (!video && !file) { setError('Pick a video file.'); return; }
-    setBusy(true);
+    const fields = { title: title.trim(), code: code.trim().toUpperCase() || null, notes: notes.trim() || null };
+    if (deck) {
+      setBusy('Saving…');
+      const { error } = await supabase.from('training_videos').update(fields).eq('id', deck.id);
+      setBusy(null);
+      if (error) setError(error.message); else onSaved();
+      return;
+    }
+    if (!files.length) { setError('Pick a slide .zip or some images.'); return; }
+    const folder = `slides/${crypto.randomUUID()}`;
+    const uploaded: string[] = [];
     try {
-      if (video) {
-        const { error } = await supabase.from('training_videos').update({ title: title.trim(), code: code.trim().toUpperCase() || null, notes: notes.trim() || null }).eq('id', video.id);
-        if (error) throw new Error(error.message);
-      } else if (file) {
-        const ext = (file.name.split('.').pop() || 'mp4').toLowerCase();
-        const path = `${crypto.randomUUID()}.${ext}`;
-        const type = file.type || (ext === 'mov' ? 'video/quicktime' : ext === 'webm' ? 'video/webm' : 'video/mp4');
-        const up = await supabase.storage.from(BUCKET).upload(path, file, { contentType: type, upsert: false, cacheControl: '31536000' });
-        if (up.error) throw new Error(up.error.message.includes('maximum allowed size') || up.error.message.includes('too large') ? `That file is too big for storage (${(file.size / 1048576).toFixed(0)} MB). Trim it or export a smaller copy.` : up.error.message);
-        const ins = await supabase.from('training_videos').insert({ title: title.trim(), code: code.trim().toUpperCase() || null, notes: notes.trim() || null, path, size_bytes: file.size });
-        if (ins.error) { await supabase.storage.from(BUCKET).remove([path]); throw new Error(ins.error.message); }
+      setBusy('Reading slides…');
+      const slides = await slidesFrom(files);
+      if (!slides.length) throw new Error('No JPG, PNG or WebP images found in what you picked.');
+      const names: string[] = [];
+      for (let k = 0; k < slides.length; k++) {
+        setBusy(`Uploading ${k + 1} of ${slides.length}…`);
+        const ext = (slides[k].name.split('.').pop() || 'jpg').toLowerCase();
+        const name = `${String(k + 1).padStart(3, '0')}.${ext}`;
+        const up = await supabase.storage.from(BUCKET).upload(`${folder}/${name}`, slides[k].blob, { contentType: mime(name), upsert: false, cacheControl: '31536000' });
+        if (up.error) throw new Error(up.error.message);
+        uploaded.push(`${folder}/${name}`); names.push(name);
       }
+      setBusy('Saving…');
+      const ins = await supabase.from('training_videos').insert({ ...fields, kind: 'slides', path: folder, slides: names, size_bytes: slides.reduce((s, x) => s + x.blob.size, 0) });
+      if (ins.error) throw new Error(ins.error.message);
       onSaved();
     } catch (e) {
+      if (uploaded.length) await supabase.storage.from(BUCKET).remove(uploaded);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   return (
-    <Sheet title={video ? 'Edit video' : 'Add training video'} sub={video ? undefined : 'MP4, MOV or WebM'} onClose={onClose}
-      foot={<><button className="btn" onClick={onClose} disabled={busy}>Cancel</button><button className="btn primary" onClick={save} disabled={busy}>{busy ? (video ? 'Saving…' : `Uploading${file ? ` ${(file.size / 1048576).toFixed(0)} MB` : ''}…`) : 'Save'}</button></>}>
-      {!video && (
-        <Field label="Video file" id="tv-file">
-          <input id="tv-file" className="inp" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+    <Sheet title={deck ? 'Edit' : 'Add build slides'} sub={deck ? undefined : 'One .zip of slides, or pick several images (they go in file-name order)'} onClose={onClose}
+      foot={<><button className="btn" onClick={onClose} disabled={!!busy}>Cancel</button><button className="btn primary" onClick={save} disabled={!!busy}>{busy ?? 'Save'}</button></>}>
+      {!deck && (
+        <Field label="Slides" hint={files.length ? `${files.length === 1 ? files[0].name : `${files.length} files`}` : undefined} id="tv-file">
+          <input id="tv-file" className="inp" type="file" multiple accept=".zip,application/zip,image/jpeg,image/png,image/webp" onChange={(e) => pick(e.target.files)} />
         </Field>
       )}
-      <Field label="Title" id="tv-title"><input id="tv-title" className="inp" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="How to build a head: H4" /></Field>
+      <Field label="Title" id="tv-title"><input id="tv-title" className="inp" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="How to build H4" /></Field>
       <Field label="Code" hint="Optional. The head, tank or system it covers, e.g. H4. Used for the filter chips." id="tv-code">
         <input id="tv-code" className="inp mono" value={code} onChange={(e) => setCode(e.target.value)} placeholder="H4" style={{ maxWidth: 140 }} />
       </Field>
