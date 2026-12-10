@@ -66,6 +66,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<TechHome />} />
           <Route path="/job" element={<CloseJob />} />
+          <Route path="/training" element={<Training />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </DataProvider>
@@ -88,6 +89,7 @@ export default function App() {
             {has('shop') && <Route path="/shop" element={<Shop />} />}
             {has('dispatch') && <Route path="/print/jobs" element={<PrintJobs />} />}
             {has('dispatch', 'shop') && <Route path="/print/systems" element={<PrintSystems />} />}
+            {has('shop', 'tech') && <Route path="/training" element={<Training />} />}
           </Route>
           {has('tech') && <Route path="/truck" element={<TechHome />} />}
           {has('tech') && <Route path="/job" element={<CloseJob />} />}

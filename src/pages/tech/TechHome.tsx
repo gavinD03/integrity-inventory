@@ -220,6 +220,7 @@ export default function TechHome() {
           ] as [string, keyof typeof ICONS, (() => void) | null][]).map(([label, icon, act]) => act
             ? <button key={label} type="button" className="hs-app" onClick={act}><span className="hs-tile tech-tile"><span className="hs-glyph">{ICONS[icon]}</span></span><span className="hs-label">{label}</span></button>
             : <Link key={label} className="hs-app" to={isManager ? `/job?truck=${truckId}` : '/job'}><span className="hs-tile tech-tile"><span className="hs-glyph">{ICONS[icon]}</span></span><span className="hs-label">{label}</span></Link>)}
+          <Link className="hs-app" to="/training"><span className="hs-tile tech-tile"><span className="hs-glyph">{ICONS.play}</span></span><span className="hs-label">Field guides</span></Link>
         </div>
 
         <h2 style={{ margin: '8px 2px 0', fontSize: 16 }}>On my truck</h2>

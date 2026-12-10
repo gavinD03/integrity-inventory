@@ -94,7 +94,7 @@ export const FOLDERS: FolderDef[] = [
 /** Apps that sit on the home screen by themselves, outside any folder. */
 export const HOME_APPS: (AppDef & { color: string })[] = [
   { id: 'analytics', label: 'Analytics', to: '/analytics', icon: 'chart', roles: M, color: 'linear-gradient(160deg, #1f3b5c, #0f1f33)' },
-  { id: 'training', label: 'Training/Build Data', to: '/training', icon: 'play', roles: M, color: 'linear-gradient(160deg, #c2410c, #7c2d12)' },
+  { id: 'training', label: 'Training/Build Data', to: '/training', icon: 'play', roles: ['shop', 'tech', ...M], color: 'linear-gradient(160deg, #c2410c, #7c2d12)' },
 ];
 export const homeAppsFor = (roles: Role[]) => HOME_APPS.filter((a) => a.roles.some((r) => roles.includes(r)));
 
