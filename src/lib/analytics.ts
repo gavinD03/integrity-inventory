@@ -17,6 +17,8 @@ export type LedgerTicket = {
   from_location_id: string | null;
   to_location_id: string | null;
   reverses_ticket_id: string | null;
+  number?: number;
+  job_ref?: string | null;
   ticket_lines: { item_id: string; qty: number; unit_cost?: number | null }[];
 };
 

@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useData } from '../../lib/data';
 import { supabase } from '../../lib/supabase';
-import { useOrders } from '../../lib/orders';
+import { openQty, useOrders } from '../../lib/orders';
 import { minMax } from '../../lib/calc';
 import { readiness } from '../../lib/readiness';
-import { money } from '../../lib/format';
+import { money, ticketCode, TYPE_LABEL, when } from '../../lib/format';
+import type { TicketType } from '../../lib/types';
 import { DAY, dailyValues, forecast, usageRecommendations, yearOverYear, type Decision, type UsageRec, monthlySpend, movements, pctChange, perItem, periods, series, slowMovers, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
 import { systemCost, useBuildBook } from '../../lib/build';
 import StockChart from '../../components/StockChart';
@@ -22,7 +23,8 @@ const pct = (p: number | null) => (p == null ? '—' : `${p > 0 ? '+' : ''}${Mat
  * On screen only: the page hides itself when printed.
  */
 export default function Analytics() {
-  const { items, itemById, qty, warehouse, trucks, settings, refresh } = useData();
+  const dataRef = useData();
+  const { items, itemById, qty, warehouse, trucks, settings, refresh } = dataRef;
   const { openOrders, onOrder } = useOrders();
   const [tickets, setTickets] = useState<LedgerTicket[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -46,7 +48,7 @@ export default function Analytics() {
       const all: LedgerTicket[] = [];
       for (let from = 0; ; from += 1000) {
         const { data, error: e } = await supabase.from('tickets')
-          .select('id, type, status, created_at, from_location_id, to_location_id, reverses_ticket_id, ticket_lines(item_id, qty, unit_cost)')
+          .select('id, number, type, status, created_at, job_ref, from_location_id, to_location_id, reverses_ticket_id, ticket_lines(item_id, qty, unit_cost)')
           .order('created_at').range(from, from + 999);
         if (e) { setError(e.message); break; }
         all.push(...((data ?? []) as LedgerTicket[]));
@@ -99,7 +101,7 @@ export default function Analytics() {
       .map((x) => ({ ...x, i: itemById(x.item_id)!, value: x.onHand * cost(x.item_id) }))
       .sort((a, b) => a.moved - b.moved || b.value - a.value);
     const dead = slow.filter((x) => x.moved <= 0);
-    const openPoValue = openOrders.reduce((t, o) => t + o.lines.reduce((s, l) => s + Math.max(0, l.qty_ordered - l.qty_received) * (Number(l.unit_cost) || cost(l.item_id)), 0), 0);
+    const openPoValue = openOrders.reduce((t, o) => t + o.lines.reduce((s, l) => s + openQty(l) * (Number(l.unit_cost) || cost(l.item_id)), 0), 0);
     const noCost = active.filter((i) => !(Number(i.unit_cost) > 0)).length;
     // Missing prices that matter: unpriced items that are on hand or moved in the last 90 days.
     const moved90 = new Map<string, number>();
@@ -195,6 +197,85 @@ export default function Analytics() {
     setBusyRec(null);
   }
   const name = (id: string) => itemById(id)?.name ?? 'Archived item';
+
+  // ----- Ticket value: what each kind of stock move was worth, last 90 days -----
+  const ticketValue = useMemo(() => {
+    const from = new Date(now.getTime() - win * DAY);
+    const byType = new Map<string, { n: number; v: number; est: boolean }>();
+    const list: { t: LedgerTicket; v: number; est: boolean }[] = [];
+    for (const t of tickets) {
+      if (t.status !== 'applied' || new Date(t.created_at) < from) continue;
+      let v = 0; let est = false;
+      for (const l of t.ticket_lines ?? []) {
+        const c = Number(l.unit_cost) > 0 ? Number(l.unit_cost) : cost(l.item_id);
+        if (!(Number(l.unit_cost) > 0)) est = true;
+        v += Math.abs(Number(l.qty)) * c;
+      }
+      const row = byType.get(t.type) ?? { n: 0, v: 0, est: false };
+      row.n += 1; row.v += v; row.est ||= est; byType.set(t.type, row);
+      list.push({ t, v, est });
+    }
+    const rows = [...byType].map(([type, r]) => ({ type, ...r })).sort((a, b) => b.v - a.v);
+    return { rows, total: rows.reduce((s, r) => s + r.v, 0), count: rows.reduce((s, r) => s + r.n, 0), top: list.sort((a, b) => b.v - a.v).slice(0, 10) };
+  }, [tickets, now, win]);
+
+  // ----- Run analysis: one prioritized list of what to do, built from everything on this page -----
+  type Action = { level: 'act' | 'fix' | 'watch'; title: string; detail?: string; items?: string[]; link?: { to: string; label: string } };
+  const [report, setReport] = useState<{ at: Date; actions: Action[] } | null>(null);
+  const [running, setRunning] = useState(false);
+  async function runAnalysis() {
+    setRunning(true); setError(null);
+    try {
+      const since = new Date(now.getTime() - win * DAY).toISOString();
+      const { data: shortData, error: se } = await supabase.from('purchase_order_lines')
+        .select('item_id, qty_short, unit_cost, short_at, po:purchase_orders(number, supplier_id)')
+        .gt('qty_short', 0).gte('short_at', since);
+      if (se) throw new Error(se.message);
+      const { supplierName } = dataRef;
+      const A: Action[] = [];
+      if (fc.orderSoon.length) A.push({ level: 'act', title: `Order ${fc.orderSoon.length} item${fc.orderSoon.length === 1 ? '' : 's'} within 7 days`,
+        detail: 'At the current usage these run out before a new order would arrive.',
+        items: fc.orderSoon.slice(0, 8).map((r) => `${name(r.item_id)} · order by ${r.orderBy?.toLocaleDateString()}`), link: { to: '/inventory?tab=reorder', label: 'Open Reorder' } });
+      if (k.stockouts.length) A.push({ level: 'act', title: `${k.stockouts.length} moving item${k.stockouts.length === 1 ? ' is' : 's are'} out of stock in the warehouse`,
+        items: k.stockouts.slice(0, 8).map((i) => i.name), link: { to: '/inventory?tab=reorder', label: 'Open Reorder' } });
+      const stale = openOrders.filter((o) => now.getTime() - new Date(o.created_at).getTime() > 14 * DAY && o.lines.some((l) => openQty(l) > 0));
+      if (stale.length) A.push({ level: 'act', title: `${stale.length} open order${stale.length === 1 ? ' is' : 's are'} more than 14 days old`,
+        detail: 'Chase the supplier, or close short what isn\'t coming so Reorder sees the real picture.',
+        items: stale.slice(0, 8).map((o) => `PO-${String(o.number).padStart(4, '0')} · ${o.lines.reduce((t, l) => t + openQty(l), 0)} pcs still expected · ${Math.round((now.getTime() - new Date(o.created_at).getTime()) / DAY)} days`),
+        link: { to: '/inventory?tab=receive', label: 'Open Receive' } });
+      const bySup = new Map<string, { lines: number; pcs: number; v: number }>();
+      for (const l of (shortData ?? []) as unknown as { item_id: string; qty_short: number; unit_cost: number | null; po: { number: number; supplier_id: string | null } | null }[]) {
+        const key = l.po?.supplier_id ?? '';
+        const r = bySup.get(key) ?? { lines: 0, pcs: 0, v: 0 };
+        r.lines += 1; r.pcs += Number(l.qty_short); r.v += Number(l.qty_short) * (Number(l.unit_cost) || cost(l.item_id)); bySup.set(key, r);
+      }
+      if (bySup.size) A.push({ level: 'watch', title: 'Suppliers shorted deliveries in the last 90 days',
+        detail: 'Closed short on receiving. Check you weren\'t billed for them.',
+        items: [...bySup].sort((a, b) => b[1].v - a[1].v).map(([sid, r]) => `${sid ? supplierName(sid) : 'No supplier'} · ${r.lines} line${r.lines === 1 ? '' : 's'}, ${num(r.pcs)} pcs, ${money(r.v)}`) });
+      if (recs.length) A.push({ level: 'fix', title: `${recs.length} item${recs.length === 1 ? '\'s' : 's\''} usage changed more than 20%`,
+        detail: 'Approve the new rates in Recommendations below so min/max and Reorder follow real usage.' });
+      if (k.priceGaps.length) A.push({ level: 'fix', title: `${k.priceGaps.length} item${k.priceGaps.length === 1 ? '' : 's'} with stock or movement ${k.priceGaps.length === 1 ? 'has' : 'have'} no price`,
+        detail: 'Every dollar figure here is low until these are priced.', items: k.priceGaps.slice(0, 8).map((g) => g.i.name), link: { to: '/inventory-settings', label: 'Fix prices' } });
+      if (k.adj.v < 0) {
+        const adjVal = valuePerItem(moves, 'adjust', new Date(now.getTime() - win * DAY), now, cost);
+        const worst = [...adjVal].filter(([, v]) => v < 0).sort((a, b) => a[1] - b[1]).slice(0, 6);
+        A.push({ level: 'watch', title: `Count corrections lost ${money(-k.adj.v)} in ${win} days`,
+          detail: 'Recount these first and check how they leave the warehouse.', items: worst.map(([id, v]) => `${name(id)} · ${money(v)}`), link: { to: '/audits', label: 'Start an audit' } });
+      }
+      if (k.dead.length) {
+        const dv = k.dead.reduce((t, d) => t + d.value, 0);
+        A.push({ level: 'watch', title: `${money(dv)} in dead stock (${k.dead.length} item${k.dead.length === 1 ? '' : 's'}, nothing out in 90 days)`,
+          detail: 'Use it, return it, or stop reordering it.', items: k.dead.slice(0, 8).map((d) => `${d.i.name} · ${num(d.onHand)} on hand · ${money(d.value)}`) });
+      }
+      if (k.turnover != null && k.turnover < target * 0.8) A.push({ level: 'watch', title: `Turnover ${k.turnover.toFixed(1)}× a year, under the ${target}× target`,
+        detail: 'Too much money sits on the shelf. Lower max on slow movers and clear dead stock.' });
+      const rising = tr.rising.slice(0, 5);
+      if (rising.length) A.push({ level: 'watch', title: 'Rising fastest (moved out, last 90 days vs the 90 before)',
+        detail: 'Make sure min/max keeps up.', items: rising.map((r) => `${name(r.item_id)} · ${num(r.prev)} → ${num(r.now)} pcs`) });
+      setReport({ at: new Date(), actions: A });
+    } catch (e) { setError((e as Error).message); }
+    setRunning(false);
+  }
   const sku = (id: string) => itemById(id)?.sku ?? '';
 
   return (
@@ -208,9 +289,33 @@ export default function Analytics() {
               {loaded ? (firstAt ? `History since ${firstAt.toLocaleDateString()} (${historyDays} days).` : 'No stock movement recorded yet.') : 'Loading the ledger…'} Warehouse value at today’s prices; purchases, moved-out and sold at what the stock cost.
             </p>
           </div>
-          <span className="pill grey" title="Every figure covers the last 90 days and moves forward each day">Rolling 90 days</span>
+          <div className="row" style={{ gap: 8 }}>
+            <span className="pill grey" title="Every figure covers the last 90 days and moves forward each day">Rolling 90 days</span>
+            <button className="btn primary" disabled={!loaded || running} onClick={runAnalysis}>{running ? 'Analyzing…' : report ? 'Run again' : 'Run analysis'}</button>
+          </div>
         </div>
         <ErrorMsg error={error} />
+
+        {report && (
+          <section className="card flush">
+            <div className="row" style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <div><h2>What to do</h2><div className="small muted">Built from the last {win} days at {report.at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Most urgent first.</div></div>
+              <button className="btn sm" onClick={() => setReport(null)}>Hide</button>
+            </div>
+            {report.actions.length === 0 && <div style={{ padding: 16 }} className="muted">Nothing needs attention. Stock, orders, prices and counts all look in line.</div>}
+            {report.actions.map((a, idx) => (
+              <div key={idx} style={{ padding: '12px 16px', borderBottom: '1px solid var(--line-2)', display: 'flex', gap: 12 }}>
+                <span className={`pill ${a.level === 'act' ? 'warn' : a.level === 'fix' ? 'dark-pill' : 'grey'}`} style={{ alignSelf: 'flex-start', minWidth: 54, textAlign: 'center' }}>{a.level === 'act' ? 'Act' : a.level === 'fix' ? 'Fix' : 'Watch'}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700 }}>{idx + 1}. {a.title}</div>
+                  {a.detail && <div className="small muted" style={{ marginTop: 2 }}>{a.detail}</div>}
+                  {a.items && a.items.length > 0 && <ul className="small" style={{ margin: '6px 0 0', paddingLeft: 18 }}>{a.items.map((x) => <li key={x}>{x}</li>)}</ul>}
+                </div>
+                {a.link && <Link className="btn sm" to={a.link.to} style={{ alignSelf: 'flex-start' }}>{a.link.label}</Link>}
+              </div>
+            ))}
+          </section>
+        )}
 
         {(k.priceGaps.length > 0 || k.unpricedMoved > 0) && (
           <section className="price-flag" role="alert">
@@ -312,6 +417,36 @@ export default function Analytics() {
           <Kpi label="Count corrections" value={money(k.adj.v)} sub={`${num(k.adj.u)} pcs net · negative = shrink`} tone={k.adj.v < 0 ? 'warn' : undefined} />
           <Kpi label="Sold (used on jobs)" value={money(k.used.v)} sub={`${num(k.used.u)} pcs · ${pct(pctChange(k.used.v, k.usedPrev.v))} vs prior ${win} days`} />
           <Kpi label="On order (open POs)" value={money(k.openPoValue)} sub={`${openOrders.length} open order${openOrders.length === 1 ? '' : 's'}`} />
+        </section>
+
+        <section className="card flush">
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
+            <h2>Ticket value <span className="small muted" style={{ fontWeight: 400 }}>· last {win} days</span></h2>
+            <div className="small muted">{num(ticketValue.count)} tickets worth {money(ticketValue.total)} in stock moved, at what each piece cost when it moved. * = some lines had no recorded cost and use today's price.</div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))' }}>
+            <div className="tbl"><table>
+              <thead><tr><th>Type</th><th className="num">Tickets</th><th className="num">Value</th><th className="num">Avg</th></tr></thead>
+              <tbody>
+                {ticketValue.rows.map((r) => (
+                  <tr key={r.type}><td>{TYPE_LABEL[r.type as TicketType] ?? r.type}</td><td className="num">{num(r.n)}</td><td className="num">{money(r.v)}{r.est ? '*' : ''}</td><td className="num">{money(r.n ? r.v / r.n : 0)}</td></tr>
+                ))}
+                {!ticketValue.rows.length && <tr><td colSpan={4} className="muted">No tickets in the last {win} days.</td></tr>}
+              </tbody>
+            </table></div>
+            <div className="tbl"><table>
+              <thead><tr><th>Biggest tickets</th><th>When</th><th className="num">Value</th></tr></thead>
+              <tbody>
+                {ticketValue.top.map(({ t, v, est }) => (
+                  <tr key={t.id}>
+                    <td><span className="mono">{t.number != null ? ticketCode({ type: t.type as TicketType, number: t.number }) : t.type}</span> <span className="small muted">{TYPE_LABEL[t.type as TicketType] ?? t.type}{t.job_ref ? ` · ${t.job_ref}` : ''}</span></td>
+                    <td className="small">{when(t.created_at)}</td>
+                    <td className="num">{money(v)}{est ? '*' : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+          </div>
         </section>
 
         <section className="card flush">

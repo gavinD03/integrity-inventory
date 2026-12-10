@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useData } from '../../lib/data';
 import { minMax, orderQty, piecesLabel } from '../../lib/calc';
 import { readiness } from '../../lib/readiness';
-import { poCode, useOrders, type PurchaseOrder } from '../../lib/orders';
+import { openQty, poCode, useOrders, type PoLine, type PurchaseOrder } from '../../lib/orders';
 import { must, supabase } from '../../lib/supabase';
 import { money, parseCsvLine, when } from '../../lib/format';
 import type { Item } from '../../lib/types';
@@ -143,6 +143,7 @@ export default function Dashboard() {
         <ReceiveTab
           rows={rows} openOrders={orders.openOrders} focusPo={params.get('po')}
           onDone={async (m) => { await refreshAll(); setMsg(m); go('stock'); }}
+          onChanged={async (m) => { await refreshAll(); setMsg(m); }}
         />
       )}
 
@@ -359,7 +360,7 @@ function ReorderTab({ rows, openOrders, onPlaced, onChanged, receive }: {
           <div className="card flush">
             <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><h2>Open orders</h2></div>
             {openOrders.map((o) => {
-              const done = o.lines.filter((l) => l.qty_received >= l.qty_ordered).length;
+              const done = o.lines.filter((l) => openQty(l) === 0).length;
               const anyRecv = o.lines.some((l) => l.qty_received > 0);
               return (
                 <details key={o.id} style={{ padding: '10px 16px', borderBottom: '1px solid var(--line-2)' }}>
@@ -376,7 +377,7 @@ function ReorderTab({ rows, openOrders, onPlaced, onChanged, receive }: {
                     {o.lines.map((l) => (
                       <div key={l.id} className="small row" style={{ justifyContent: 'space-between' }}>
                         <span>{itemById(l.item_id)?.name ?? 'Archived item'}{l.added_by_hand ? ' (added)' : ''}</span>
-                        <span className="mono">{l.qty_received} / {l.qty_ordered}</span>
+                        <span className="mono">{l.qty_received} / {l.qty_ordered}{l.qty_short > 0 ? ` · ${l.qty_short} closed short` : ''}</span>
                       </div>
                     ))}
                     {o.note && <div className="small muted" style={{ marginTop: 6 }}>{o.note}</div>}
@@ -404,7 +405,8 @@ function ReorderTab({ rows, openOrders, onPlaced, onChanged, receive }: {
 }
 
 // ---------------- Receive: what's on open orders, plus anything scanned ----------------
-function ReceiveTab({ rows, openOrders, focusPo, onDone }: { rows: Row[]; openOrders: PurchaseOrder[]; focusPo: string | null; onDone: (msg: string) => void }) {
+function ReceiveTab({ rows, openOrders, focusPo, onDone, onChanged }: { rows: Row[]; openOrders: PurchaseOrder[]; focusPo: string | null; onDone: (msg: string) => void; onChanged: (msg: string) => Promise<void> }) {
+  const [shortAsk, setShortAsk] = useState<string | null>(null);
   const { supplierName } = useData();
   const [recv, setRecv] = useState<Record<string, number>>({});
   const [extra, setExtra] = useState<string[]>([]);
@@ -417,7 +419,7 @@ function ReceiveTab({ rows, openOrders, focusPo, onDone }: { rows: Row[]; openOr
   const seen = new Set<string>();
   const sections = sorted.map((o) => ({
     order: o,
-    lines: o.lines.filter((l) => l.qty_received < l.qty_ordered && !seen.has(l.item_id) && (seen.add(l.item_id), true))
+    lines: o.lines.filter((l) => openQty(l) > 0 && !seen.has(l.item_id) && (seen.add(l.item_id), true))
       .map((l) => ({ row: rowById.get(l.item_id), outstanding: rows.length ? (rowById.get(l.item_id)?.onOrder ?? 0) : 0, line: l }))
       .filter((x): x is { row: Row; outstanding: number; line: typeof x.line } => !!x.row),
   })).filter((s) => s.lines.length);
@@ -444,14 +446,35 @@ function ReceiveTab({ rows, openOrders, focusPo, onDone }: { rows: Row[]; openOr
     }
   }
 
-  const lineRow = (r: Row, outstanding?: number) => (
-    <div key={r.item.id} className="pick-row" style={{ padding: '10px 16px' }}>
+  async function closeShort(line: PoLine, o: PurchaseOrder, name: string) {
+    setBusy(true); setError(null);
+    try {
+      const res = must(await supabase.rpc('close_line_short', { p_line: line.id, p_note: null })) as { closed: number };
+      setShortAsk(null);
+      setRecv((p) => { const n = { ...p }; delete n[line.item_id]; return n; });
+      await onChanged(`Closed ${res.closed} ${name} short on ${poCode(o.number)}. No stock changed.`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const lineRow = (r: Row, outstanding?: number, po?: { line: PoLine; order: PurchaseOrder }) => (
+    <div key={r.item.id} className="pick-row" style={{ padding: '10px 16px', flexWrap: 'wrap' }}>
       <div className="grow">
         <div style={{ fontWeight: 600 }}>{r.item.name}</div>
         <div className="small muted"><span className="mono">{r.item.sku}</span> · have {piecesLabel(r.item, r.wh)}{outstanding != null ? ` · expecting ${outstanding}` : ''}</div>
       </div>
       {outstanding != null && <button className="btn sm" onClick={() => setRecv({ ...recv, [r.item.id]: outstanding })}>All {outstanding}</button>}
       <Stepper value={recv[r.item.id] ?? 0} step={boxStep(r.item)} suffix=" pcs" onChange={(v) => setRecv({ ...recv, [r.item.id]: v })} />
+      {po && (shortAsk === po.line.id
+        ? <div className="row" style={{ gap: 8, flexBasis: '100%', justifyContent: 'flex-end', paddingTop: 6 }}>
+            <span className="small">Close the {openQty(po.line)} still expected on {poCode(po.order.number)}? No stock is added or removed.</span>
+            <button className="btn sm danger" disabled={busy} onClick={() => closeShort(po.line, po.order, r.item.name)}>Yes, close {openQty(po.line)} short</button>
+            <button className="btn sm" disabled={busy} onClick={() => setShortAsk(null)}>Cancel</button>
+          </div>
+        : <button className="btn sm" title="Not coming: take the rest off the order without touching stock" onClick={() => setShortAsk(po.line.id)}>Close short</button>)}
     </div>
   );
 
@@ -466,7 +489,7 @@ function ReceiveTab({ rows, openOrders, focusPo, onDone }: { rows: Row[]; openOr
               <h2><span className="mono">{poCode(o.number)}</span> · {o.supplier_id ? supplierName(o.supplier_id) : 'No supplier'}</h2>
               <button className="btn sm" onClick={() => setRecv({ ...recv, ...Object.fromEntries(ls.map((x) => [x.row.item.id, x.outstanding])) })}>Everything arrived</button>
             </div>
-            {ls.map((x) => lineRow(x.row, x.outstanding))}
+            {ls.map((x) => lineRow(x.row, x.outstanding, { line: x.line, order: o }))}
           </div>
         ))}
         {extraRows.length > 0 && (
@@ -481,7 +504,7 @@ function ReceiveTab({ rows, openOrders, focusPo, onDone }: { rows: Row[]; openOr
           <h2>Delivery</h2>
           <div className="small muted">Supplier → warehouse</div>
           <div style={{ fontFamily: 'var(--mono)', fontSize: 22 }}>{totalPcs} pcs · {lines.length} item{lines.length === 1 ? '' : 's'}</div>
-          <div className="small muted">Short? Enter only what came. The rest stays on the order until it arrives or you close the order.</div>
+          <div className="small muted">Short? Receive what came, then tap <b>Close short</b> on anything that isn't coming. That takes it off the order without touching stock.</div>
           <ErrorMsg error={error} />
           <button className="btn primary block" disabled={busy || lines.length === 0} onClick={submit}>{busy ? 'Saving…' : 'Receive into warehouse'}</button>
           {lines.length > 0 && <button className="btn block" onClick={() => { setRecv({}); setExtra([]); }}>Clear</button>}
