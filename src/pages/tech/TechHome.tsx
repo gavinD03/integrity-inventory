@@ -8,7 +8,7 @@ import { ErrorMsg, Sheet, Stepper } from '../../components/ui';
 import ChangePassword from '../../components/ChangePassword';
 import Scanner from '../../components/Scanner';
 import TechPicker, { ItemThumb } from '../../components/TechPicker';
-import { ICONS } from '../../lib/apps';
+import { ICONS, TRAINING_LIVE } from '../../lib/apps';
 import { jobTypeLabel, systemPullParts, useBuildBook } from '../../lib/build';
 import type { BuildSystem } from '../../lib/types';
 
@@ -220,7 +220,7 @@ export default function TechHome() {
           ] as [string, keyof typeof ICONS, (() => void) | null][]).map(([label, icon, act]) => act
             ? <button key={label} type="button" className="hs-app" onClick={act}><span className="hs-tile tech-tile"><span className="hs-glyph">{ICONS[icon]}</span></span><span className="hs-label">{label}</span></button>
             : <Link key={label} className="hs-app" to={isManager ? `/job?truck=${truckId}` : '/job'}><span className="hs-tile tech-tile"><span className="hs-glyph">{ICONS[icon]}</span></span><span className="hs-label">{label}</span></Link>)}
-          <Link className="hs-app" to="/training"><span className="hs-tile tech-tile"><span className="hs-glyph">{ICONS.play}</span></span><span className="hs-label">Field guides</span></Link>
+          {TRAINING_LIVE && <Link className="hs-app" to="/training"><span className="hs-tile tech-tile"><span className="hs-glyph">{ICONS.play}</span></span><span className="hs-label">Field guides</span></Link>}
         </div>
 
         <h2 style={{ margin: '8px 2px 0', fontSize: 16 }}>On my truck</h2>

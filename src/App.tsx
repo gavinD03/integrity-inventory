@@ -23,6 +23,7 @@ import PrintTickets from './pages/print/PrintTickets';
 import PrintSystems from './pages/print/PrintSystems';
 import Analytics from './pages/office/Analytics';
 import Training from './pages/office/Training';
+import { TRAINING_LIVE } from './lib/apps';
 import QuotesPage from './pages/office/quotes/QuotesPage';
 import BuildBook from './pages/office/BuildBook';
 import Orders from './pages/office/Orders';
@@ -66,7 +67,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<TechHome />} />
           <Route path="/job" element={<CloseJob />} />
-          <Route path="/training" element={<Training />} />
+          {TRAINING_LIVE && <Route path="/training" element={<Training />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </DataProvider>
@@ -89,7 +90,7 @@ export default function App() {
             {has('shop') && <Route path="/shop" element={<Shop />} />}
             {has('dispatch') && <Route path="/print/jobs" element={<PrintJobs />} />}
             {has('dispatch', 'shop') && <Route path="/print/systems" element={<PrintSystems />} />}
-            {has('shop', 'tech') && <Route path="/training" element={<Training />} />}
+            {TRAINING_LIVE && has('shop', 'tech') && <Route path="/training" element={<Training />} />}
           </Route>
           {has('tech') && <Route path="/truck" element={<TechHome />} />}
           {has('tech') && <Route path="/job" element={<CloseJob />} />}
