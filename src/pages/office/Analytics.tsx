@@ -198,6 +198,22 @@ export default function Analytics() {
   }
   const name = (id: string) => itemById(id)?.name ?? 'Archived item';
 
+  // ----- Carrying value: which items tie up the most money on hand -----
+  const carrying = useMemo(() => {
+    const rows = items.filter((i) => i.active).map((i) => {
+      const wh = qty(i.id, warehouse?.id);
+      const tk = trucks.reduce((t, x) => t + qty(i.id, x.id), 0);
+      const c = cost(i.id);
+      return { i, wh, tk, c, v: (wh + tk) * c };
+    }).filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
+    const total = rows.reduce((t, x) => t + x.v, 0);
+    let run = 0;
+    const withShare = rows.map((x) => { run += x.v; return { ...x, share: total ? x.v / total : 0, cum: total ? run / total : 0 }; });
+    const top = withShare.slice(0, 15);
+    const for80 = withShare.findIndex((x) => x.cum >= 0.8) + 1;
+    return { top, total, count: rows.length, for80 };
+  }, [items, qty, warehouse, trucks]);
+
   // ----- Ticket value: what each kind of stock move was worth, last 90 days -----
   const ticketValue = useMemo(() => {
     const from = new Date(now.getTime() - win * DAY);
@@ -417,6 +433,29 @@ export default function Analytics() {
           <Kpi label="Count corrections" value={money(k.adj.v)} sub={`${num(k.adj.u)} pcs net · negative = shrink`} tone={k.adj.v < 0 ? 'warn' : undefined} />
           <Kpi label="Sold (used on jobs)" value={money(k.used.v)} sub={`${num(k.used.u)} pcs · ${pct(pctChange(k.used.v, k.usedPrev.v))} vs prior ${win} days`} />
           <Kpi label="On order (open POs)" value={money(k.openPoValue)} sub={`${openOrders.length} open order${openOrders.length === 1 ? '' : 's'}`} />
+        </section>
+
+        <section className="card flush">
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
+            <h2>Where the money sits <span className="small muted" style={{ fontWeight: 400 }}>· on hand now</span></h2>
+            <div className="small muted">{money(carrying.total)} across {num(carrying.count)} priced items in the warehouse and on trucks, at today's prices.{carrying.for80 > 0 ? ` ${carrying.for80} item${carrying.for80 === 1 ? ' holds' : 's hold'} 80% of it.` : ''}</div>
+          </div>
+          <div className="tbl"><table>
+            <thead><tr><th>Item</th><th className="num">Warehouse</th><th className="num">Trucks</th><th className="num">Unit cost</th><th className="num">Value</th><th className="num">Share</th></tr></thead>
+            <tbody>
+              {carrying.top.map((x) => (
+                <tr key={x.i.id}>
+                  <td><Link to={`/items/${x.i.id}`}>{x.i.name}</Link> <span className="small muted mono">{x.i.sku}</span></td>
+                  <td className="num">{num(x.wh)}</td>
+                  <td className="num">{num(x.tk)}</td>
+                  <td className="num">{money(x.c)}</td>
+                  <td className="num"><b>{money(x.v)}</b></td>
+                  <td className="num">{Math.round(x.share * 100)}%</td>
+                </tr>
+              ))}
+              {!carrying.top.length && <tr><td colSpan={6} className="muted">Nothing priced on hand.</td></tr>}
+            </tbody>
+          </table></div>
         </section>
 
         <section className="card flush">
