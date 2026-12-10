@@ -113,3 +113,4 @@ begin
 end $$;
 drop trigger if exists inventory_edits_notify on public.inventory_edits;
 create trigger inventory_edits_notify after insert on public.inventory_edits for each row execute function public.inventory_edit_notify();
+revoke all on function public.inventory_edit_notify() from public, anon, authenticated;
