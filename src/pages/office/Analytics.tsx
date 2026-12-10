@@ -10,7 +10,7 @@ import type { TicketType } from '../../lib/types';
 import { DAY, dailyValues, forecast, usageRecommendations, yearOverYear, type Decision, type UsageRec, monthlySpend, movements, pctChange, perItem, periods, series, slowMovers, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
 import { systemCost, useBuildBook } from '../../lib/build';
 import StockChart from '../../components/StockChart';
-import { ErrorMsg } from '../../components/ui';
+import { ErrorMsg, Sheet } from '../../components/ui';
 
 type Window = 90;
 type Grain = 'month' | 'week';
@@ -24,7 +24,7 @@ const pct = (p: number | null) => (p == null ? '—' : `${p > 0 ? '+' : ''}${Mat
  */
 export default function Analytics() {
   const dataRef = useData();
-  const { items, itemById, qty, warehouse, trucks, settings, refresh } = dataRef;
+  const { items, itemById, qty, warehouse, trucks, settings, refresh, locName } = dataRef;
   const { openOrders, onOrder } = useOrders();
   const [tickets, setTickets] = useState<LedgerTicket[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -212,7 +212,16 @@ export default function Analytics() {
     const withShare = rows.map((x) => { run += x.v; return { ...x, share: total ? x.v / total : 0, cum: total ? run / total : 0 }; });
     const top = withShare.slice(0, 15);
     const for80 = withShare.findIndex((x) => x.cum >= 0.8) + 1;
-    return { top, total, count: rows.length, for80 };
+    // Fixed totals, whatever is ticked: warehouse, each truck, all trucks, both.
+    let whV = 0; const perTruck = trucks.map((t) => ({ t, v: 0 }));
+    for (const i of items) {
+      if (!i.active) continue;
+      const c = cost(i.id); if (!c) continue;
+      whV += qty(i.id, warehouse?.id) * c;
+      perTruck.forEach((p) => { p.v += qty(i.id, p.t.id) * c; });
+    }
+    const tkV = perTruck.reduce((t, p) => t + p.v, 0);
+    return { top, total, count: rows.length, for80, whV, tkV, perTruck };
   }, [items, qty, warehouse, trucks, carryIn]);
 
   // ----- Ticket value: what each kind of stock move was worth, last 90 days -----
@@ -235,6 +244,30 @@ export default function Analytics() {
     const rows = [...byType].map(([type, r]) => ({ type, ...r })).sort((a, b) => b.v - a.v);
     return { rows, total: rows.reduce((s, r) => s + r.v, 0), count: rows.reduce((s, r) => s + r.n, 0), top: list.sort((a, b) => b.v - a.v).slice(0, 10) };
   }, [tickets, now, win]);
+
+  const [typeSel, setTypeSel] = useState<string | null>(null);
+  const [openTicket, setOpenTicket] = useState<LedgerTicket | null>(null);
+  const [ticketMeta, setTicketMeta] = useState<{ note: string | null; by: string | null; confirmedAt: string | null } | null>(null);
+  async function showTicket(t: LedgerTicket) {
+    setOpenTicket(t); setTicketMeta(null);
+    const { data } = await supabase.from('tickets').select('note, created_by, confirmed_at').eq('id', t.id).maybeSingle();
+    let by: string | null = null;
+    if (data?.created_by) {
+      const { data: p } = await supabase.from('profiles').select('full_name, email').eq('id', data.created_by).maybeSingle();
+      by = p?.full_name || p?.email || null;
+    }
+    setTicketMeta({ note: data?.note ?? null, by, confirmedAt: data?.confirmed_at ?? null });
+  }
+  const ticketList = useMemo(() => {
+    if (!typeSel) return ticketValue.top;
+    const from = new Date(now.getTime() - win * DAY);
+    return tickets.filter((t) => t.status === 'applied' && t.type === typeSel && new Date(t.created_at) >= from)
+      .map((t) => {
+        let v = 0; let est = false;
+        for (const l of t.ticket_lines ?? []) { const c = Number(l.unit_cost) > 0 ? Number(l.unit_cost) : cost(l.item_id); if (!(Number(l.unit_cost) > 0)) est = true; v += Math.abs(Number(l.qty)) * c; }
+        return { t, v, est };
+      }).sort((a, b) => b.t.created_at.localeCompare(a.t.created_at));
+  }, [typeSel, ticketValue, tickets, now, win]);
 
   // ----- Run analysis: one prioritized list of what to do, built from everything on this page -----
   type Action = { level: 'act' | 'fix' | 'watch'; title: string; detail?: string; items?: string[]; link?: { to: string; label: string } };
@@ -449,6 +482,18 @@ export default function Analytics() {
                 ))}
               </div>
             </div>
+            <div className="kpis" style={{ margin: '10px 0' }}>
+              <button type="button" className="kpi" onClick={() => setCarryIn({ wh: true, tk: false })} style={{ textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit', outline: carryIn.wh && !carryIn.tk ? '2px solid var(--accent)' : undefined }}>
+                <div className="kpi-label">Warehouse only</div><div className="kpi-value">{money(carrying.whV)}</div>
+              </button>
+              <button type="button" className="kpi" onClick={() => setCarryIn({ wh: false, tk: true })} style={{ textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit', outline: !carryIn.wh && carryIn.tk ? '2px solid var(--accent)' : undefined }}>
+                <div className="kpi-label">Trucks only</div><div className="kpi-value">{money(carrying.tkV)}</div>
+                <div className="kpi-sub small muted">{carrying.perTruck.map((p) => `${p.t.name} ${money(p.v)}`).join(' · ') || 'No trucks'}</div>
+              </button>
+              <button type="button" className="kpi" onClick={() => setCarryIn({ wh: true, tk: true })} style={{ textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit', outline: carryIn.wh && carryIn.tk ? '2px solid var(--accent)' : undefined }}>
+                <div className="kpi-label">Both</div><div className="kpi-value">{money(carrying.whV + carrying.tkV)}</div>
+              </button>
+            </div>
             <div className="small muted">{!carryIn.wh && !carryIn.tk ? 'Tick Warehouse, Trucks, or both.' : <>{money(carrying.total)} across {num(carrying.count)} priced items {carryIn.wh && carryIn.tk ? 'in the warehouse and on trucks' : carryIn.wh ? 'in the warehouse' : 'on trucks'}, at today's prices.</>}{carrying.for80 > 0 ? ` ${carrying.for80} item${carrying.for80 === 1 ? ' holds' : 's hold'} 80% of it.` : ''}</div>
           </div>
           <div className="tbl"><table>
@@ -479,17 +524,17 @@ export default function Analytics() {
               <thead><tr><th>Type</th><th className="num">Tickets</th><th className="num">Value</th><th className="num">Avg</th></tr></thead>
               <tbody>
                 {ticketValue.rows.map((r) => (
-                  <tr key={r.type}><td>{TYPE_LABEL[r.type as TicketType] ?? r.type}</td><td className="num">{num(r.n)}</td><td className="num">{money(r.v)}{r.est ? '*' : ''}</td><td className="num">{money(r.n ? r.v / r.n : 0)}</td></tr>
+                  <tr key={r.type} onClick={() => setTypeSel(typeSel === r.type ? null : r.type)} style={{ cursor: 'pointer', background: typeSel === r.type ? 'var(--accent-soft, #eef3fb)' : undefined }} title="Show these tickets"><td>{typeSel === r.type ? '▸ ' : ''}<u>{TYPE_LABEL[r.type as TicketType] ?? r.type}</u></td><td className="num">{num(r.n)}</td><td className="num">{money(r.v)}{r.est ? '*' : ''}</td><td className="num">{money(r.n ? r.v / r.n : 0)}</td></tr>
                 ))}
                 {!ticketValue.rows.length && <tr><td colSpan={4} className="muted">No tickets in the last {win} days.</td></tr>}
               </tbody>
             </table></div>
             <div className="tbl"><table>
-              <thead><tr><th>Biggest tickets</th><th>When</th><th className="num">Value</th></tr></thead>
+              <thead><tr><th>{typeSel ? <>{TYPE_LABEL[typeSel as TicketType] ?? typeSel} tickets, newest first <button className="btn sm" style={{ marginLeft: 6 }} onClick={() => setTypeSel(null)}>Show biggest</button></> : 'Biggest tickets · tap a type to list it'}</th><th>When</th><th className="num">Value</th></tr></thead>
               <tbody>
-                {ticketValue.top.map(({ t, v, est }) => (
-                  <tr key={t.id}>
-                    <td><span className="mono">{t.number != null ? ticketCode({ type: t.type as TicketType, number: t.number }) : t.type}</span> <span className="small muted">{TYPE_LABEL[t.type as TicketType] ?? t.type}{t.job_ref ? ` · ${t.job_ref}` : ''}</span></td>
+                {ticketList.map(({ t, v, est }) => (
+                  <tr key={t.id} onClick={() => showTicket(t)} style={{ cursor: 'pointer' }} title="Open ticket">
+                    <td><span className="mono" style={{ textDecoration: 'underline' }}>{t.number != null ? ticketCode({ type: t.type as TicketType, number: t.number }) : t.type}</span> <span className="small muted">{TYPE_LABEL[t.type as TicketType] ?? t.type}{t.job_ref ? ` · ${t.job_ref}` : ''}</span></td>
                     <td className="small">{when(t.created_at)}</td>
                     <td className="num">{money(v)}{est ? '*' : ''}</td>
                   </tr>
@@ -646,6 +691,43 @@ export default function Analytics() {
             </>
           )}
         </section>
+
+        {openTicket && (() => {
+          const t = openTicket;
+          const lines = (t.ticket_lines ?? []).map((l) => {
+            const c = Number(l.unit_cost) > 0 ? Number(l.unit_cost) : cost(l.item_id);
+            return { ...l, c, est: !(Number(l.unit_cost) > 0), v: Math.abs(Number(l.qty)) * c };
+          });
+          const total = lines.reduce((s2, l) => s2 + l.v, 0);
+          return (
+            <Sheet title={t.number != null ? ticketCode({ type: t.type as TicketType, number: t.number }) : 'Ticket'} sub={`${TYPE_LABEL[t.type as TicketType] ?? t.type} · ${new Date(t.created_at).toLocaleString()}`} onClose={() => setOpenTicket(null)}
+              foot={<button className="btn" onClick={() => setOpenTicket(null)}>Close</button>}>
+              <div className="small" style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px' }}>
+                <span className="muted">From</span><span>{t.from_location_id ? locName(t.from_location_id) : t.type === 'receive' ? 'Supplier' : '—'}</span>
+                <span className="muted">To</span><span>{t.to_location_id ? locName(t.to_location_id) : t.type === 'job' ? 'Customer job' : '—'}</span>
+                {t.job_ref && <><span className="muted">Job</span><span>{t.job_ref}</span></>}
+                <span className="muted">By</span><span>{ticketMeta ? ticketMeta.by ?? '—' : '…'}</span>
+                {ticketMeta?.note && <><span className="muted">Note</span><span style={{ whiteSpace: 'pre-wrap' }}>{ticketMeta.note}</span></>}
+                <span className="muted">Status</span><span>{t.status}</span>
+              </div>
+              <div className="tbl" style={{ marginTop: 12 }}><table>
+                <thead><tr><th>Item</th><th className="num">Qty</th><th className="num">Unit</th><th className="num">Value</th></tr></thead>
+                <tbody>
+                  {lines.map((l, idx) => (
+                    <tr key={idx}>
+                      <td><Link to={`/items/${l.item_id}`}>{name(l.item_id)}</Link> <span className="small muted mono">{sku(l.item_id)}</span></td>
+                      <td className="num">{num(Number(l.qty))}</td>
+                      <td className="num">{money(l.c)}{l.est ? '*' : ''}</td>
+                      <td className="num">{money(l.v)}</td>
+                    </tr>
+                  ))}
+                  <tr><td><b>Total</b></td><td className="num">{num(lines.reduce((s2, l) => s2 + Math.abs(Number(l.qty)), 0))}</td><td /><td className="num"><b>{money(total)}</b></td></tr>
+                </tbody>
+              </table></div>
+              {lines.some((l) => l.est) && <div className="small muted">* No cost was recorded when it moved; today's price is used.</div>}
+            </Sheet>
+          );
+        })()}
 
         <section className="card small muted" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <b style={{ color: 'var(--ink)' }}>How these are counted</b>
