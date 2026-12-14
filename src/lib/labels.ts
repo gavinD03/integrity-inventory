@@ -79,7 +79,6 @@ function drawLabel(doc: Doc, l: LabelSpec, x: number, y: number, w: number, h: n
 function detailRows(l: LabelSpec): [string, string][] {
   const d = l.details ?? {};
   const rows: [string, string][] = [];
-  if (d.supplier) rows.push(['Supplier', d.supplier]);
   if (d.perBox) rows.push(['Per box', `${d.perBox}`]);
   if (d.stocked) rows.push(['Stocked', d.stocked]);
   if (d.truckPar) rows.push(['Truck par', `${d.truckPar}`]);

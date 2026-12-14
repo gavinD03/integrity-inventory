@@ -9,7 +9,7 @@ import { ErrorMsg, Sheet, Stepper } from './ui';
 
 /** Bin labels: Code 128 of the SKU. Printing locks each item's SKU so labels never go stale. */
 export default function LabelPrint({ items, onClose }: { items: Item[]; onClose: () => void }) {
-  const { skuCodes, refresh, supplierName } = useData();
+  const { skuCodes, refresh } = useData();
   const printable = items.filter((i) => i.sku);
   const noSku = items.filter((i) => !i.sku);
   const [qty, setQty] = useState<Record<string, number>>(() => Object.fromEntries(printable.map((i) => [i.id, 1])));
@@ -42,7 +42,6 @@ export default function LabelPrint({ items, onClose }: { items: Item[]; onClose:
         size: sizeText(i.sku as string, skuCodes),
         details: format === 'label4x6' ? {
           category: i.category,
-          supplier: i.supplier_id ? supplierName(i.supplier_id) : i.supplier,
           perBox: i.units_per_box,
           stocked: i.strategy === 'truck' ? 'Truck stock' : i.strategy === 'job' ? 'Bought per job' : 'Warehouse',
           serial: i.serial_tracked,
@@ -97,7 +96,7 @@ export default function LabelPrint({ items, onClose }: { items: Item[]; onClose:
               labels (for a partly used sheet)
             </label>
           )}
-          {format === 'label4x6' && <div className="small muted">Name, size, a big barcode of the SKU, supplier, box qty, where it's stocked, shelf life and notes. No prices.</div>}
+          {format === 'label4x6' && <div className="small muted">Name, size, a big barcode of the SKU, box qty, where it's stocked, shelf life and notes. No prices.</div>}
           {thermal && (
             <div className="row" style={{ gap: 8 }}>
               <span className="small muted">Printer resolution</span>
