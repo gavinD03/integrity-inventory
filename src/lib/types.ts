@@ -40,6 +40,7 @@ export interface Settings {
   already_built_deducts?: boolean;
   /** Inventory turns per year to aim for (Analytics). */
   turnover_target?: number;
+  accuracy_target?: number;
 }
 
 export interface Item {

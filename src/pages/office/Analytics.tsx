@@ -43,6 +43,19 @@ export default function Analytics() {
   };
   useEffect(() => { loadDecisions(); }, []);
 
+  // Count accuracy per completed audit: share of counted item/location lines that matched the system exactly
+  // (WERC "inventory count accuracy by location").
+  type AuditAcc = { id: string; number: number; at: string; lines: number; exact: number };
+  const [audits, setAudits] = useState<AuditAcc[]>([]);
+  useEffect(() => {
+    (async () => {
+      const { data } = await supabase.from('audits').select('id, number, completed_at, audit_counts(expected, counted)').eq('status', 'completed').order('completed_at');
+      setAudits(((data ?? []) as { id: string; number: number; completed_at: string; audit_counts: { expected: number; counted: number }[] }[])
+        .map((a) => ({ id: a.id, number: a.number, at: a.completed_at, lines: a.audit_counts.length, exact: a.audit_counts.filter((c) => Number(c.counted) === Number(c.expected)).length }))
+        .filter((a) => a.lines > 0));
+    })();
+  }, []);
+
   useEffect(() => {
     (async () => {
       const all: LedgerTicket[] = [];
@@ -168,6 +181,20 @@ export default function Analytics() {
     return { rows: [...rows].sort((a, b) => (a.orderBy?.getTime() ?? Infinity) - (b.orderBy?.getTime() ?? Infinity)), next30Value, toBuy, orderSoon };
   }, [moves, now, qty, warehouse, onOrder, itemById]);
   const target = Number(settings.turnover_target) || 6;
+  const accTarget = Number(settings.accuracy_target) || 98;
+  // Audits with too few lines to mean anything are shown but don't count as the latest score.
+  const scored = audits.filter((a) => a.lines >= 10);
+  const lastAcc = scored.length ? scored[scored.length - 1] : null;
+  const accPct = (a: AuditAcc) => (100 * a.exact) / a.lines;
+  const accBand = (p: number) => (p >= 99.9 ? 'Best-in-class' : p >= 98 ? 'Good' : p >= 95 ? 'Acceptable' : 'At risk');
+  async function editAccTarget() {
+    const v = window.prompt('Count accuracy to aim for, in % of counted lines that match exactly (industry: 95% acceptable, 98–99% good, 99.9% best-in-class):', String(accTarget));
+    if (v == null) return;
+    const n = Number(v);
+    if (!(n > 0 && n <= 100)) { setError('Target must be between 0 and 100%.'); return; }
+    const { error: e } = await supabase.from('app_settings').update({ accuracy_target: n }).eq('id', 1);
+    if (e) setError(e.message); else await refresh();
+  }
   async function editTarget() {
     const v = window.prompt('Inventory turns per year to aim for (HVAC/plumbing contractors benchmark around 6; your min/max settings plan for about 10):', String(target));
     if (v == null) return;
@@ -312,6 +339,10 @@ export default function Analytics() {
         A.push({ level: 'watch', title: `Count corrections lost ${money(-k.adj.v)} in ${win} days`,
           detail: 'Recount these first and check how they leave the warehouse.', items: worst.map(([id, v]) => `${name(id)} · ${money(v)}`), link: { to: '/audits', label: 'Start an audit' } });
       }
+      if (lastAcc && accPct(lastAcc) < accTarget) A.push({ level: accPct(lastAcc) < 95 ? 'act' : 'watch',
+        title: `Count accuracy ${accPct(lastAcc).toFixed(1)}%, under the ${accTarget}% target`,
+        detail: `Audit #${lastAcc.number}: ${lastAcc.lines - lastAcc.exact} of ${lastAcc.lines} counted lines didn't match the system. Industry: under 95% is at risk, 98%+ is good.`,
+        link: { to: '/audits', label: 'Open audits' } });
       if (k.dead.length) {
         const dv = k.dead.reduce((t, d) => t + d.value, 0);
         A.push({ level: 'watch', title: `${money(dv)} in dead stock (${k.dead.length} item${k.dead.length === 1 ? '' : 's'}, nothing out in 90 days)`,
@@ -464,10 +495,54 @@ export default function Analytics() {
           <Kpi label="At or below min" value={String(k.lowItems.length)} sub={<Link to="/inventory?tab=reorder">Open Reorder</Link>} tone={k.lowItems.length ? 'warn' : undefined} />
           <Kpi label="Out of stock (moving items)" value={String(k.stockouts.length)} sub={k.stockouts.slice(0, 2).map((i) => i.name).join(', ') || 'None'} tone={k.stockouts.length ? 'warn' : undefined} />
           <Kpi label="Dead stock (no movement 90 days)" value={k.slow.length ? money(k.dead.reduce((t, d) => t + d.value, 0)) : '—'} sub={k.slow.length ? `${k.dead.length} items sitting in the warehouse` : `Needs 90 days of history${firstAt ? ` (from ${new Date(firstAt.getTime() + 90 * DAY).toLocaleDateString()})` : ''}`} />
+          <Kpi label={`Count accuracy · target ${accTarget}%`} value={lastAcc ? `${accPct(lastAcc).toFixed(1)}%` : '—'}
+            tone={lastAcc ? (accPct(lastAcc) >= accTarget ? 'up' : 'warn') : undefined}
+            sub={<>{lastAcc ? `Audit #${lastAcc.number}: ${lastAcc.exact} of ${lastAcc.lines} lines exact · ${accBand(accPct(lastAcc))}` : 'Complete an audit to measure'} · <button className="linklike" onClick={editAccTarget}>change target</button></>} />
           <Kpi label="Count corrections" value={money(k.adj.v)} sub={`${num(k.adj.u)} pcs net · negative = shrink`} tone={k.adj.v < 0 ? 'warn' : undefined} />
           <Kpi label="Sold (used on jobs)" value={money(k.used.v)} sub={`${num(k.used.u)} pcs · ${pct(pctChange(k.used.v, k.usedPrev.v))} vs prior ${win} days`} />
           <Kpi label="On order (open POs)" value={money(k.openPoValue)} sub={`${openOrders.length} open order${openOrders.length === 1 ? '' : 's'}`} />
         </section>
+
+        {audits.length > 0 && (
+          <section className="card flush">
+            <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
+              <h2>Count accuracy vs industry</h2>
+              <div className="small muted">Share of counted lines (item at a location) where the count matched the system exactly, per completed audit. Industry: under 95% at risk, 95–98% acceptable, 98–99%+ good, 99.9% best-in-class (WERC DC Measures). Your target: {accTarget}%.</div>
+            </div>
+            <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {(() => {
+                const lo = Math.max(0, Math.floor((Math.min(...audits.map(accPct), 95) - 5) / 10) * 10);
+                const x = (p: number) => `${((p - lo) / (100 - lo)) * 100}%`;
+                const marks: [number, string, string][] = [[95, '95% risk line', '#b42318'], [accTarget, `${accTarget}% target`, '#1e7a45'], [99.9, '99.9% best', '#2f5597']];
+                return (
+                  <>
+                    <div style={{ position: 'relative', height: 18, marginLeft: 110 }} aria-hidden="true">
+                      {marks.map(([p, t, c]) => <span key={t} className="small" style={{ position: 'absolute', left: x(p), transform: 'translateX(-50%)', color: c, fontWeight: 700, whiteSpace: 'nowrap', fontSize: 11 }}>{t}</span>)}
+                    </div>
+                    {audits.map((a) => {
+                      const p = accPct(a);
+                      return (
+                        <div key={a.id} className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
+                          <div className="small" style={{ width: 100, flex: 'none' }}>#{a.number} · {new Date(a.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}{a.lines < 10 ? <span className="muted"> (small)</span> : null}</div>
+                          <div style={{ position: 'relative', flex: 1, height: 22, background: 'var(--line-2, #eeede8)', borderRadius: 4 }}>
+                            <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: x(Math.max(lo, p)), background: p >= accTarget ? '#1e7a45' : p >= 95 ? '#c2621a' : '#b42318', borderRadius: 4, opacity: a.lines < 10 ? 0.45 : 1 }} />
+                            {marks.map(([m, t, c]) => <div key={t} style={{ position: 'absolute', left: x(m), top: -2, bottom: -2, width: 2, background: c }} />)}
+                          </div>
+                          <div className="small mono" style={{ width: 150, flex: 'none', textAlign: 'right' }}>{p.toFixed(1)}% · {a.exact}/{a.lines}</div>
+                        </div>
+                      );
+                    })}
+                    {lastAcc && accPct(lastAcc) < accTarget && (
+                      <div className="small" style={{ marginTop: 4 }}>
+                        To hit {accTarget}% on a {lastAcc.lines}-line count, no more than {Math.floor(lastAcc.lines * (1 - accTarget / 100))} line{Math.floor(lastAcc.lines * (1 - accTarget / 100)) === 1 ? '' : 's'} can be off. Audit #{lastAcc.number} had {lastAcc.lines - lastAcc.exact}.
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          </section>
+        )}
 
         <section className="card flush">
           <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
