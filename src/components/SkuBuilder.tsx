@@ -35,7 +35,7 @@ export default function SkuBuilder({ sku, locked, onChange }: { sku: string | nu
     return (
       <div className="field">
         <label htmlFor="i-sku">SKU · locked</label>
-        <input id="i-sku" className="mono" value={sku ?? ''} readOnly aria-readonly="true" style={{ background: '#f4f5f2' }} />
+        <input id="i-sku" className="mono" value={sku ?? ''} readOnly aria-readonly="true" style={{ background: 'var(--ground)' }} />
         <div className="hint">Locked because this item has ticket history or a printed label; changing it would break every printed barcode. To rename, archive this item and create a new one.</div>
       </div>
     );

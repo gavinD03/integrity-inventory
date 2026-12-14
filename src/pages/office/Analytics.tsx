@@ -855,7 +855,7 @@ function TrendTable({ title, hint, rows, name, sku }: { title: string; hint: str
   );
 }
 
-const SERIES_COLOR = { purchased: '#e0913a', loaded: '#0b6464', sold: '#3d5a99' } as const;
+const SERIES_COLOR = { purchased: '#e0913a', loaded: '#075fcd', sold: '#182152' } as const;
 const SERIES_LABEL = { purchased: 'Moved in (purchased)', loaded: 'Moved out (loaded on truck)', sold: 'Sold (used on job)' } as const;
 
 /** Grouped bar chart, any number of series, plain SVG. */

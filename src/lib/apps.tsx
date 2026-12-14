@@ -43,7 +43,7 @@ export const TRAINING_LIVE = false;
 
 export const FOLDERS: FolderDef[] = [
   {
-    id: 'inventory', label: 'Warehouse manager', color: 'linear-gradient(160deg, #2f9e7a, #0f6b52)',
+    id: 'inventory', label: 'Warehouse manager', color: 'linear-gradient(160deg, #2d7be0, #075fcd)',
     apps: [
       { id: 'stock', label: 'Stock', to: '/inventory', icon: 'box', roles: M },
       { id: 'reorder', label: 'Reorder', to: '/inventory?tab=reorder', icon: 'cart', roles: M },
@@ -56,7 +56,7 @@ export const FOLDERS: FolderDef[] = [
     ],
   },
   {
-    id: 'sales', label: 'Sales', color: 'linear-gradient(160deg, #4a8fe7, #1f5fbf)',
+    id: 'sales', label: 'Sales', color: 'linear-gradient(160deg, #2c3a86, #182152)',
     apps: [
       { id: 'orders', label: 'Orders', to: '/orders', icon: 'orders', roles: ['sales', 'dispatch', 'shop', ...M] },
       { id: 'neworder', label: 'New order', to: '/orders/new', icon: 'newOrder', roles: ['sales', 'dispatch', ...M] },

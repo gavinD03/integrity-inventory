@@ -262,7 +262,7 @@ export default function ItemEdit() {
         <aside className="side">
           <section className="dark-card" aria-label="Min/max calculator">
             <div>
-              <div className="small" style={{ fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#9fd4cf' }}>Live min / max</div>
+              <div className="small" style={{ fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--gold)' }}>Live min / max</div>
               <div className="small muted">{f.strategy === 'job' ? 'Buy per job' : `Tier ${f.tier}${f.critical ? ' · critical' : ''} → ${level}% service level · holding ${holdingRate(f, settings)}%/yr`}</div>
             </div>
             {mm.perJob ? (

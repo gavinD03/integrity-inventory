@@ -98,7 +98,7 @@ export async function buildQuoteWorkbook(meta: RequestMeta, items: RequestItem[]
   head.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   head.alignment = { wrapText: true, vertical: 'middle' };
   head.height = 32;
-  head.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF16201C' } }; });
+  head.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF182152' } }; });
 
   const fillable = [4, 5, 6, 7, 9];
   items.forEach((it, idx) => {
