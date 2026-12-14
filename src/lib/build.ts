@@ -203,6 +203,17 @@ export function bars(text: string, widthIn: number, dpi: number) {
 }
 
 /** 4×6 job label: customer, date, one job barcode (scan to load every part), and every part to pull with SKU and quantity. Long lists run onto a second label. */
+/**
+ * "REMOVE BEFORE JOB" watermark for job labels. position: fixed repeats it on every printed page.
+ * Outlined letters, not grey fill: thermal printers can't print grey. Barcodes get a white backing so the mark never crosses the bars.
+ */
+const WATERMARK_HTML = '<div class="wm" aria-hidden="true"><span>REMOVE BEFORE JOB</span></div>';
+const watermarkCss = (fontPt: number, stroke: number) => `
+    .wm { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 0; overflow: hidden; }
+    .wm span { transform: rotate(-32deg); font: 900 ${fontPt}pt Helvetica, Arial, sans-serif; letter-spacing: .04em; white-space: nowrap; color: transparent; -webkit-text-stroke: ${stroke}pt #000; }
+    .job, .lbl { position: relative; z-index: 1; }
+    .bars { background: #fff; position: relative; z-index: 2; }`;
+
 function bigJobLabels(labels: JobLabel[], dpi: number): string {
   const body = labels.map((l) => `<section class="job">
     <div class="top"><span class="ord">${esc(l.order)}</span><span class="seq">Job ${esc(l.seqText)}</span></div>
@@ -246,7 +257,8 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
     .none { font-style: italic; text-align: center; }
     ${PART_ROW_CSS}
     .jobbar { text-align: center; } .jobbar .bars { height: 0.6in; } .jbcode { font: 700 8.5pt 'Courier New', monospace; margin-top: 1px; }
-  </style></head><body>${body}</body></html>`;
+    ${watermarkCss(27, 0.6)}
+  </style></head><body>${WATERMARK_HTML}${body}</body></html>`;
 }
 
 export function jobLabelsDocument(labels: JobLabel[], size: JobLabelSize, dpi = 203): string {
@@ -277,7 +289,7 @@ export function jobLabelsDocument(labels: JobLabel[], size: JobLabelSize, dpi = 
     ${l.pages?.length ? `<div class="pages">${l.pages.map((p) => `<div>${esc(p)}</div>`).join('')}</div>` : ''}
     ${l.flags.length ? `<div class="flags">${l.flags.map((f) => `<span class="flag">${esc(f)}</span>`).join('')}</div>` : '<div class="flags"></div>'}
     ${bars(l.barcode, big ? 3.6 : 1.8, dpi)}
-    <div class="code">${esc(l.barcode)}</div>
+    <div class="code rbj"><span>${esc(l.barcode)}</span><b>REMOVE BEFORE JOB</b></div>
   </div>`).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><title>Job labels</title><style>
     ${css}
@@ -286,6 +298,8 @@ export function jobLabelsDocument(labels: JobLabel[], size: JobLabelSize, dpi = 
     .lbl { box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; break-after: page; page-break-after: always; }
     .lbl:last-child { break-after: auto; page-break-after: auto; }
     .bars { display: block; fill: #000; }
+    .rbj { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+    .rbj b { font: 900 6.5pt Helvetica, Arial, sans-serif; letter-spacing: .03em; white-space: nowrap; }
   </style></head><body>${body}</body></html>`;
 }
 
