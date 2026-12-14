@@ -18,13 +18,9 @@ export interface LabelSpec {
   /** Extra lines for the 4" × 6" label. */
   details?: {
     category?: string | null;
-    supplier?: string | null;
-    perBox?: number | null;
     stocked?: string | null;
     serial?: boolean;
     shelfLife?: number | null;
-    truckPar?: number | null;
-    notes?: string | null;
   };
 }
 
@@ -33,6 +29,9 @@ export type LabelFormat = 'avery5160' | 'thermal2x1' | 'label4x6';
 type Doc = import('jspdf').jsPDF;
 
 const IN = 72; // pt per inch
+
+/** Print date on every label, e.g. 12/14/26. */
+export const printedDate = () => new Date().toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit' });
 
 /** Draws one label with its top-left at (x, y), size w × h (points). */
 function drawLabel(doc: Doc, l: LabelSpec, x: number, y: number, w: number, h: number, compact = false) {
@@ -68,20 +67,21 @@ function drawLabel(doc: Doc, l: LabelSpec, x: number, y: number, w: number, h: n
     if (run) doc.rect(startX + (i - run) * m, barTop, run * m, barH, 'F');
     run = 0;
   }
-  // SKU text under the bars
+  // SKU (left) and print date (right) under the bars
   doc.setFont('courier', 'bold');
   doc.setFontSize(skuFs);
-  const tw = doc.getTextWidth(l.sku);
-  doc.text(l.sku, x + (w - tw) / 2, y + h - pad);
+  doc.text(l.sku, x + pad, y + h - pad);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(Math.min(6, skuFs));
+  const dt = printedDate();
+  doc.text(dt, x + w - pad - doc.getTextWidth(dt), y + h - pad);
 }
 
 /** skip = blank positions to leave at the start of the first Avery sheet (for partly used sheets). */
 function detailRows(l: LabelSpec): [string, string][] {
   const d = l.details ?? {};
   const rows: [string, string][] = [];
-  if (d.perBox) rows.push(['Per box', `${d.perBox}`]);
   if (d.stocked) rows.push(['Stocked', d.stocked]);
-  if (d.truckPar) rows.push(['Truck par', `${d.truckPar}`]);
   if (d.shelfLife) rows.push(['Shelf life', `${d.shelfLife} mo`]);
   if (d.serial) rows.push(['Serial', 'Record the serial number']);
   return rows;
@@ -97,13 +97,13 @@ function draw4x6(doc: Doc, l: LabelSpec) {
   const sizeW = l.size ? (doc.setFont('helvetica', 'bold'), doc.setFontSize(30), doc.getTextWidth(l.size)) : 0;
   if (l.size) doc.text(l.size, W - pad - sizeW, y + 26);
   doc.setFont('helvetica', 'bold'); doc.setFontSize(22);
-  const nameLines = (doc.splitTextToSize(l.name, W - 2 * pad - (sizeW ? sizeW + 10 : 0)) as string[]).slice(0, 3);
+  const nameLines = (doc.splitTextToSize(l.name, W - 2 * pad - (sizeW ? sizeW + 10 : 0)) as string[]).slice(0, 4);
   nameLines.forEach((ln, i) => doc.text(ln, pad, y + 20 + i * 24));
   y += 20 + nameLines.length * 24 + 6;
   doc.setLineWidth(1.2); doc.line(pad, y, W - pad, y); y += 14;
   // Code 128 across the label
   const bits = code128Bits(l.sku);
-  const avail = W - 2 * pad - 0.2 * IN; const m = avail / bits.length; const bx = pad + 0.1 * IN; const bh = 1.1 * IN;
+  const avail = W - 2 * pad - 0.2 * IN; const m = avail / bits.length; const bx = pad + 0.1 * IN; const bh = 1.9 * IN;
   doc.setFillColor(0, 0, 0);
   let run = 0;
   for (let i = 0; i <= bits.length; i++) {
@@ -125,12 +125,8 @@ function draw4x6(doc: Doc, l: LabelSpec) {
     ty += 30 + (vl.length - 1) * 13;
   }
   y = ty + 4;
-  if (d.notes) {
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-    (doc.splitTextToSize(d.notes, W - 2 * pad) as string[]).slice(0, Math.max(0, Math.floor((H - pad - 20 - y) / 12))).forEach((ln, i) => doc.text(ln, pad, y + 10 + i * 12));
-  }
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
-  doc.text(`Integrity Water Treatment · printed ${new Date().toLocaleDateString()}`, pad, H - pad + 4);
+  doc.setFontSize(10); doc.text(`Printed ${printedDate()}`, pad, H - pad + 4);
 }
 
 export async function buildLabelPdf(labels: LabelSpec[], format: LabelFormat, skip = 0): Promise<Blob> {
@@ -195,7 +191,7 @@ function thermalLabelHtml(l: LabelSpec, dpi: number): string {
   }
   return `<div class="lbl"><div class="top"><span class="name">${esc(l.name)}</span>${l.size ? `<span class="size">${esc(l.size)}</span>` : ''}</div>`
     + `<svg class="bars" style="width:${barsIn.toFixed(4)}in" viewBox="0 0 ${bits.length} 1" preserveAspectRatio="none" shape-rendering="crispEdges">${rects}</svg>`
-    + `<div class="sku">${esc(l.sku)}</div></div>`;
+    + `<div class="bot"><span class="sku">${esc(l.sku)}</span><span class="dt">${printedDate()}</span></div></div>`;
 }
 
 /**
@@ -213,7 +209,9 @@ export function thermalLabelsDocument(labels: LabelSpec[], dpi = 203): string {
     .name { font-size: 8pt; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .size { font-size: 14pt; font-weight: 700; white-space: nowrap; }
     .bars { display: block; margin: 0 auto; flex: 1; min-height: 0; fill: #000; }
-    .sku { font: 700 8pt 'Courier New', Courier, monospace; text-align: center; height: 0.13in; line-height: 0.13in; }
+    .bot { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; height: 0.13in; line-height: 0.13in; }
+    .sku { font: 700 8pt 'Courier New', Courier, monospace; white-space: nowrap; }
+    .dt { font-size: 5.5pt; white-space: nowrap; }
   </style></head><body>${labels.map((l) => thermalLabelHtml(l, dpi)).join('')}</body></html>`;
 }
 
@@ -236,8 +234,7 @@ function label4x6Html(l: LabelSpec, dpi: number): string {
     + `<svg class="bb" style="width:${barsIn.toFixed(4)}in" viewBox="0 0 ${bits.length} 1" preserveAspectRatio="none" shape-rendering="crispEdges">${rects}</svg>`
     + `<div class="bsku">${esc(l.sku)}</div>`
     + `<div class="dl">${rows}</div>`
-    + `${d.notes ? `<div class="nt">${esc(d.notes)}</div>` : ''}`
-    + `<div class="ft">Integrity Water Treatment · printed ${new Date().toLocaleDateString()}</div></div>`;
+    + `<div class="ft">Printed ${printedDate()}</div></div>`;
 }
 
 export function label4x6Document(labels: LabelSpec[], dpi = 203): string {
@@ -249,15 +246,14 @@ export function label4x6Document(labels: LabelSpec[], dpi = 203): string {
     .big:last-child { break-after: auto; page-break-after: auto; }
     .cat { font-size: 10pt; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
     .hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.1in; border-bottom: 1.5pt solid #000; padding-bottom: 0.08in; margin-bottom: 0.14in; }
-    .nm { font-size: 22pt; font-weight: 800; line-height: 1.1; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .nm { font-size: 24pt; font-weight: 800; line-height: 1.1; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
     .sz { font-size: 30pt; font-weight: 800; white-space: nowrap; }
-    .bb { display: block; height: 1.1in; margin: 0 auto; fill: #000; }
+    .bb { display: block; height: 1.9in; margin: 0 auto; fill: #000; }
     .bsku { font: 700 16pt 'Courier New', Courier, monospace; text-align: center; margin: 0.06in 0 0.1in; border-bottom: 1.5pt solid #000; padding-bottom: 0.08in; }
-    .dl { display: grid; grid-template-columns: auto 1fr; gap: 0.06in 0.15in; align-content: start; font-size: 13pt; padding-top: 0.04in; }
-    .dk { font-size: 9pt; text-transform: uppercase; letter-spacing: .05em; align-self: center; }
+    .dl { display: grid; grid-template-columns: auto 1fr; gap: 0.08in 0.15in; align-content: start; font-size: 16pt; padding-top: 0.04in; }
+    .dk { font-size: 11pt; text-transform: uppercase; letter-spacing: .05em; align-self: center; }
     .dv { font-weight: 700; overflow-wrap: anywhere; }
-    .nt { margin-top: 0.1in; font-size: 10pt; line-height: 1.25; flex: 1; overflow: hidden; }
-    .ft { margin-top: auto; font-size: 8pt; }
+    .ft { margin-top: auto; font-size: 10pt; }
   </style></head><body>${labels.map((l) => label4x6Html(l, dpi)).join('')}</body></html>`;
 }
 

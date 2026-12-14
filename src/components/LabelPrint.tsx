@@ -42,12 +42,9 @@ export default function LabelPrint({ items, onClose }: { items: Item[]; onClose:
         size: sizeText(i.sku as string, skuCodes),
         details: format === 'label4x6' ? {
           category: i.category,
-          perBox: i.units_per_box,
           stocked: i.strategy === 'truck' ? 'Truck stock' : i.strategy === 'job' ? 'Bought per job' : 'Warehouse',
           serial: i.serial_tracked,
           shelfLife: i.shelf_life_months,
-          truckPar: i.truck_par || null,
-          notes: i.notes,
         } : undefined,
       })));
       if (how === 'print') {
@@ -96,7 +93,7 @@ export default function LabelPrint({ items, onClose }: { items: Item[]; onClose:
               labels (for a partly used sheet)
             </label>
           )}
-          {format === 'label4x6' && <div className="small muted">Name, size, a big barcode of the SKU, box qty, where it's stocked, shelf life and notes. No prices.</div>}
+          {format === 'label4x6' && <div className="small muted">Name, size, a big barcode of the SKU, where it's stocked, shelf life and the print date. No supplier, prices or order quantities.</div>}
           {thermal && (
             <div className="row" style={{ gap: 8 }}>
               <span className="small muted">Printer resolution</span>
