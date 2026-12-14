@@ -107,7 +107,7 @@ export default function Scanner({ title, onItem, onCapture, onOtherCode, onClose
           await tune(stream);
           video.srcObject = stream;
           await video.play();
-          const det = new Detector({ formats: ['code_128', 'qr_code', 'ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+          const det = new Detector({ formats: ['code_128', 'ean_13', 'ean_8', 'upc_a', 'upc_e'] });
           const tick = async () => {
             if (stopped) return;
             try {
@@ -122,7 +122,7 @@ export default function Scanner({ title, onItem, onCapture, onOtherCode, onClose
         } else {
           const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] = await Promise.all([import('@zxing/browser'), import('@zxing/library')]);
           const hints = new Map();
-          hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.CODE_128, BarcodeFormat.QR_CODE, BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E]);
+          hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.CODE_128, BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E]);
           hints.set(DecodeHintType.TRY_HARDER, true);
           const reader = new BrowserMultiFormatReader(hints, { delayBetweenScanAttempts: 120 });
           zxingControls = await reader.decodeFromConstraints(constraints, video, (result) => {

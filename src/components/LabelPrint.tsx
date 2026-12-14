@@ -24,14 +24,20 @@ export default function LabelPrint({ items, onClose }: { items: Item[]; onClose:
 
   const total = printable.reduce((t, i) => t + (qty[i.id] ?? 0), 0);
   const thermal = format === 'thermal2x1' || format === 'label4x6';
-  // On 2" × 1" thermal, SKUs too long for 2-dot bars print as a QR code instead.
-  const qrSkus = format === 'thermal2x1' ? printable.filter((i) => (qty[i.id] ?? 0) > 0 && !barDots(i.sku as string, 2, dpi)) : [];
+  // On 2" × 1" thermal, SKUs too long for 2-dot bars get their short bin code in the bars (SKU still printed as text).
+  const binSkus = format === 'thermal2x1' ? printable.filter((i) => (qty[i.id] ?? 0) > 0 && !barDots(i.sku as string, 2, dpi)) : [];
 
   async function print(how: 'print' | 'pdf') {
     setBusy(true); setError(null);
     try {
+      const codes = new Map<string, string>();
+      if (binSkus.length) {
+        const rows = must(await supabase.rpc('bin_codes', { p_items: binSkus.map((i) => i.id) })) as { item_id: string; code: string }[];
+        rows.forEach((x) => codes.set(x.item_id, x.code));
+      }
       const labels = printable.flatMap((i) => Array.from({ length: qty[i.id] ?? 0 }, () => ({
         sku: i.sku as string,
+        code: codes.get(i.id),
         name: i.name,
         size: sizeText(i.sku as string, skuCodes),
         details: format === 'label4x6' ? {
@@ -91,7 +97,7 @@ export default function LabelPrint({ items, onClose }: { items: Item[]; onClose:
               labels (for a partly used sheet)
             </label>
           )}
-          {format === 'label4x6' && <div className="small muted">Name, size, a big barcode, QR code, supplier, box qty, where it's stocked, shelf life and notes. No prices.</div>}
+          {format === 'label4x6' && <div className="small muted">Name, size, a big barcode of the SKU, supplier, box qty, where it's stocked, shelf life and notes. No prices.</div>}
           {thermal && (
             <div className="row" style={{ gap: 8 }}>
               <span className="small muted">Printer resolution</span>
@@ -101,9 +107,9 @@ export default function LabelPrint({ items, onClose }: { items: Item[]; onClose:
               <span className="small muted">Match your printer so every bar is a whole number of dots.</span>
             </div>
           )}
-          {qrSkus.length > 0 && (
+          {binSkus.length > 0 && (
             <div className="note small">
-              {qrSkus.length} SKU{qrSkus.length === 1 ? ' is' : 's are'} too long for clean bars at {dpi} dpi ({qrSkus.slice(0, 3).map((i) => i.sku).join(', ')}{qrSkus.length > 3 ? '…' : ''}), so {qrSkus.length === 1 ? 'it prints' : 'they print'} with a QR code instead. The app scanner reads both.
+              {binSkus.length} SKU{binSkus.length === 1 ? ' is' : 's are'} too long for clean bars on a 2" label ({binSkus.slice(0, 3).map((i) => i.sku).join(', ')}{binSkus.length > 3 ? '…' : ''}). {binSkus.length === 1 ? 'Its' : 'Their'} bars carry a short bin code instead, with the full SKU printed underneath. The app scans it straight to the item.
             </div>
           )}
           <div className="small muted">Printing locks each SKU: it can’t be renamed afterwards, so printed labels never go stale.</div>
