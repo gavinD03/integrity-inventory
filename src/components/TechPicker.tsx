@@ -24,7 +24,7 @@ export default function TechPicker({ items, onAdd, scanTitle, browse, browseLabe
   browseLabel?: string;
   note?: (item: Item) => string;
   max?: (item: Item) => number; // most that can be added (e.g. what's left on the truck)
-  onOtherCode?: (code: string) => boolean; // non-item scans, e.g. a system barcode
+  onOtherCode?: (code: string) => boolean | Promise<boolean>; // non-item scans: a job label or a system barcode
 }) {
   const [search, setSearch] = useState('');
   const [scan, setScan] = useState(false);
@@ -88,7 +88,7 @@ export default function TechPicker({ items, onAdd, scanTitle, browse, browseLabe
         setScan(false);
         open(r.item, true);
         return r.item.name;
-      }} onOtherCode={onOtherCode ? (code) => { const ok = onOtherCode(code); if (ok) setScan(false); return ok; } : undefined} onClose={() => setScan(false)} />}
+      }} onOtherCode={onOtherCode ? async (code) => { const ok = await onOtherCode(code); if (ok) setScan(false); return ok; } : undefined} onClose={() => setScan(false)} />}
 
       {pending && (
         <div className="scrim" style={{ zIndex: 70, alignItems: "center" }} role="dialog" aria-modal="true" aria-label={`How many ${pending.item.name}`} onClick={() => setPending(null)}>

@@ -4,6 +4,7 @@ import { useData, type ScanResult } from '../lib/data';
 import { must, supabase } from '../lib/supabase';
 import type { Item } from '../lib/types';
 import { ErrorMsg } from './ui';
+import { parseJobCode } from '../lib/build';
 
 type Found = Extract<ScanResult, { kind: 'item' }>;
 
@@ -19,8 +20,8 @@ export default function Scanner({ title, onItem, onCapture, onOtherCode, onClose
   onItem?: (r: Found) => string | Promise<string>;
   /** Capture mode: return the first raw code and skip item lookup (used when linking a barcode). */
   onCapture?: (code: string) => void;
-  /** Codes that aren't items (e.g. a system barcode): return true if handled. */
-  onOtherCode?: (code: string) => boolean;
+  /** Codes that aren't items (a job label, a system barcode): return true if handled. */
+  onOtherCode?: (code: string) => boolean | Promise<boolean>;
   onClose: () => void;
   allowInactive?: boolean;
 }) {
@@ -52,12 +53,13 @@ export default function Scanner({ title, onItem, onCapture, onOtherCode, onClose
         setUnknown(null);
       } else if (r.kind === 'inactive' && !allowInactive) {
         push(`This item is inactive: ${r.name}`, 'warn');
-      } else if (onOtherCode?.(code)) {
+      } else if (onOtherCode && (await onOtherCode(code))) {
         navigator.vibrate?.(40);
         setUnknown(null);
       } else {
         navigator.vibrate?.([30, 40, 30]);
-        if (isManager) setUnknown(code);
+        if (parseJobCode(code) != null) push(`${code.toUpperCase()} is a job label. Scan it from My jobs, Load or Close a job on the truck it's assigned to.`, 'warn');
+        else if (isManager) setUnknown(code);
         else push(`Barcode ${code} not recognized. Search for the item instead.`, 'warn');
       }
     } finally {

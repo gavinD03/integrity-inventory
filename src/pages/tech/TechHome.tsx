@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useData } from '../../lib/data';
 import { must, supabase } from '../../lib/supabase';
 import { ticketCode, when, TYPE_LABEL } from '../../lib/format';
@@ -11,6 +11,7 @@ import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import { ICONS, TRAINING_LIVE } from '../../lib/apps';
 import { jobTypeLabel, systemPullParts, useBuildBook } from '../../lib/build';
 import type { JobType } from '../../lib/types';
+import { matchJobLabel } from '../../lib/jobScan';
 
 export type TruckJob = {
   job_id: string; job_ref: string; order_id: string; order_number: number; customer_name: string | null; address: string | null;
@@ -56,6 +57,27 @@ export default function TechHome() {
     setChecklist({ title: `${sys.code} checklist`, sub: `${sys.name} · ${jobTypeLabel(sys.job_type ?? 'treatment')}`, notes: sys.notes, empty: 'This system has no stock parts yet. Add them in Settings → Build book.', lines: systemPullParts(sys, compById).filter((l) => itemById(l.item_id)), ticked: new Set() });
     return true;
   };
+  const nav = useNavigate();
+  const [jobScan, setJobScan] = useState(false);
+  const [jobScanNote, setJobScanNote] = useState<string | null>(null);
+  const jobLink = (j: TruckJob) => `/job?job=${j.job_id}${isManager && truckId ? `&truck=${truckId}` : ''}`;
+  const jobNeedsLoad = (j: TruckJob) => j.lines.some((l) => l.planned > Math.max(0, l.loaded));
+  const alsoNote = (j: TruckJob, also: number) => (also ? `Opened ${j.job_ref}, the next install. ${also} more ${also === 1 ? 'job uses' : 'jobs use'} this system: pick it from My jobs if it's not this one.` : null);
+  // Scan in the Load sheet: a job label loads that job's parts; a system barcode (not on any of this truck's jobs) opens the system checklist.
+  const onLoadScan = async (code: string) => {
+    const m = await matchJobLabel(code, jobs, book.systems);
+    if (m.kind === 'job') { openJobLoad(m.job); setJobScanNote(alsoNote(m.job, m.also)); return true; }
+    if (m.kind === 'not-on-truck') return false;
+    return openSystem(code);
+  };
+  // Scan from My jobs: load what's still missing, or go straight to closing the job once everything's on the truck.
+  async function onJobCard(code: string) {
+    setJobScan(false); setJobScanNote(null);
+    const m = await matchJobLabel(code, jobs, book.systems);
+    if (m.kind !== 'job') { setJobScanNote(m.kind === 'not-on-truck' ? `${m.label} isn't an open job on this truck.` : `${code} isn't a job label.`); return; }
+    if (jobNeedsLoad(m.job)) { openJobLoad(m.job); setJobScanNote(alsoNote(m.job, m.also)); }
+    else nav(jobLink(m.job));
+  }
   const tick = (itemId: string, n: number, on: boolean) => {
     setChecklist((c) => { if (!c) return c; const t = new Set(c.ticked); if (on) t.add(itemId); else t.delete(itemId); return { ...c, ticked: t }; });
     setPick((p) => ({ ...p, [itemId]: Math.max(0, (p[itemId] ?? 0) + (on ? n : -n)) }));
@@ -89,7 +111,7 @@ export default function TechHome() {
     setPick({}); setOrder([]); setError(null); setSheet(k);
     if (k === 'transfer') setDest(trucks.find((t) => t.id !== truckId)?.id ?? null);
   };
-  const close = () => { setSheet(null); setPick({}); setOrder([]); setError(null); setChecklist(null); setLoadJob(null); };
+  const close = () => { setSheet(null); setPick({}); setOrder([]); setError(null); setChecklist(null); setLoadJob(null); setJobScanNote(null); };
   const openJobLoad = (j: TruckJob) => {
     open('load');
     setLoadJob(j);
@@ -224,7 +246,11 @@ export default function TechHome() {
 
         {jobs.length > 0 && (
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontWeight: 700, fontSize: 17 }}>My jobs</div>
+            <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 17 }}>My jobs</div>
+              <button className="btn" onClick={() => { setJobScanNote(null); setJobScan(true); }}>Scan job label</button>
+            </div>
+            {jobScanNote && !sheet && <div className="note small">{jobScanNote}</div>}
             {jobs.map((j) => {
               const need = j.lines.reduce((t, l) => t + l.planned, 0);
               const have = j.lines.reduce((t, l) => t + Math.min(l.planned, Math.max(0, l.loaded)), 0);
@@ -240,7 +266,7 @@ export default function TechHome() {
                   </div>
                   <div className="row" style={{ gap: 8, marginTop: 8 }}>
                     {need > 0 && !allLoaded && <button className="btn primary" onClick={() => openJobLoad(j)}>Load parts</button>}
-                    <Link className={`btn ${allLoaded || need === 0 ? 'primary' : ''}`} to={`/job?job=${j.job_id}${isManager && truckId ? `&truck=${truckId}` : ''}`}>Close job</Link>
+                    <Link className={`btn ${allLoaded || need === 0 ? 'primary' : ''}`} to={jobLink(j)}>Close job</Link>
                   </div>
                 </div>
               );
@@ -301,6 +327,8 @@ export default function TechHome() {
       </div>
 
 
+      {jobScan && <Scanner title="Scan the 4×6 job label" onCapture={onJobCard} onClose={() => setJobScan(false)} />}
+
       {(sheet === 'load' || sheet === 'transfer' || sheet === 'return') && (
         <Sheet
           title={sheet === 'load' ? (loadJob ? `Load ${loadJob.job_ref}` : 'Load truck') : sheet === 'return' ? 'Return to warehouse' : 'Transfer to another truck'}
@@ -330,8 +358,9 @@ export default function TechHome() {
             browse={fromTruck ? sourceAll : items.filter((i) => i.strategy !== 'job' && qty(i.id, warehouse?.id) > 0)}
             browseLabel={fromTruck ? 'On your truck' : 'In the warehouse'}
             note={(i) => fromTruck ? `${qty(i.id, truckId)} on truck` : `warehouse ${qty(i.id, warehouse?.id)} · truck ${qty(i.id, truckId)}`}
-            onOtherCode={sheet === 'load' ? openSystem : undefined}
+            onOtherCode={sheet === 'load' ? onLoadScan : undefined}
           />
+          {sheet === 'load' && jobScanNote && <div className="note small">{jobScanNote}</div>}
           {sheet === 'load' && book.systems.some((x) => x.active) && (
             <div className="row" style={{ flexWrap: 'nowrap', gap: 8, padding: '4px 0 8px' }}>
               <select className="inp" aria-label="Load a whole system" value="" onChange={(e) => e.target.value && openSystem(e.target.value)}>

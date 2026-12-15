@@ -7,6 +7,8 @@ import { ErrorMsg, Stepper } from '../../components/ui';
 import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import type { Item } from '../../lib/types';
 import type { TruckJob } from './TechHome';
+import { useBuildBook } from '../../lib/build';
+import { matchJobLabel } from '../../lib/jobScan';
 
 interface Line { item_id: string; qty: number; serial: string }
 
@@ -24,6 +26,18 @@ export default function CloseJob() {
   const [job, setJob] = useState<TruckJob | null>(null);
   const [installed, setInstalled] = useState(false);
   const wantJob = params.get('job');
+  const book = useBuildBook();
+  const [scanNote, setScanNote] = useState<string | null>(null);
+
+  // Scanning the 4×6 job label opens that job with every part attached to it.
+  async function onJobLabel(code: string) {
+    const m = await matchJobLabel(code, jobs, book.systems);
+    if (m.kind === 'not-on-truck') { setScanNote(`${m.label} isn't an open job on this truck.`); return true; }
+    if (m.kind !== 'job') return false;
+    pickJob(m.job);
+    setScanNote(m.also ? `Opened ${m.job.job_ref}, the next install. ${m.also} more ${m.also === 1 ? 'job uses' : 'jobs use'} this system: tap a different job above if it's not this one.` : null);
+    return true;
+  }
 
   // Assigned jobs on this truck; opening one fills in every part attached to it.
   useEffect(() => {
@@ -155,11 +169,13 @@ export default function CloseJob() {
         <TechPicker
           items={usable}
           onAdd={addQty}
-          scanTitle="Scan parts used"
+          scanTitle="Scan parts used or the job label"
           browse={usable.filter((i) => qty(i.id, truckId) > 0)}
           browseLabel="On your truck"
           note={(i) => `${qty(i.id, truckId)} on truck`}
+          onOtherCode={onJobLabel}
         />
+        {scanNote && <div className="note small">{scanNote}</div>}
         <div className="picked-head">Used on this job{lines.length ? ` · ${lines.length}` : ''}</div>
         {lines.length === 0 && <div className="muted small">Tap a part above (or scan it), set how many, and it shows up here.</div>}
         {lines.map((l, idx) => {

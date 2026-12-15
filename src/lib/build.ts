@@ -212,7 +212,7 @@ const watermarkCss = (fontPt: number, stroke: number) => `
     .wm { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 0; overflow: hidden; }
     .wm span { transform: rotate(-32deg); font: 900 ${fontPt}pt Helvetica, Arial, sans-serif; letter-spacing: .04em; white-space: nowrap; color: transparent; -webkit-text-stroke: ${stroke}pt #000; }
     .job, .lbl { position: relative; z-index: 1; }
-    .bars { background: #fff; position: relative; z-index: 2; }`;
+    .bars { background: #fff; position: relative; z-index: 2; padding: 0 0.2in; box-sizing: content-box; } /* white quiet zone either side so the watermark never touches the barcode */`;
 
 function bigJobLabels(labels: JobLabel[], dpi: number): string {
   const body = labels.map((l) => `<section class="job">
