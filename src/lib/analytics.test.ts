@@ -81,7 +81,7 @@ describe('dailyValues', () => {
   });
 });
 
-import { forecast, slowMovers } from './analytics';
+import { forecast, slowMovers, slowestMovers } from './analytics';
 describe('forecast and slow movers', () => {
   it('projects usage, run-out and order-by dates', () => {
     const now = new Date('2026-12-31T00:00:00Z');
@@ -133,5 +133,24 @@ describe('year over year', () => {
     expect(y.growth).toBeCloseTo(1.2, 5);
     expect(y.months.at(-1)!.change).toBeCloseTo(0.2, 5);
     expect(y.next[0].forecast).toBeCloseTo(14.4, 5); // Jan 2027 = Jan 2026 (12) × 1.2 growth
+  });
+});
+
+describe('warehouse job pulls and slowest movers', () => {
+  const now = new Date('2026-12-15T12:00:00Z');
+  const tk = (id: string, type: string, at: string, from: string | null, lines: [string, number][]) =>
+    ({ id, type, status: 'applied', created_at: at, from_location_id: from, to_location_id: null, reverses_ticket_id: null, ticket_lines: lines.map(([item_id, qty]) => ({ item_id, qty })) });
+  it('counts a job ticket off the warehouse as out, but not one off a truck', () => {
+    const m = movements([tk('1', 'job', '2026-12-10T00:00:00Z', 'wh', [['a', 2]]), tk('2', 'job', '2026-12-10T00:00:00Z', 'truck1', [['b', 3]])], new Set(['truck1']));
+    expect(m.filter((x) => x.bucket === 'out').map((x) => x.item_id)).toEqual(['a']);
+  });
+  it('ranks by pieces per tracked day and marks never-moved items', () => {
+    const m = movements([
+      tk('1', 'receive', '2026-10-21T00:00:00Z', null, [['a', 10], ['b', 10]]),
+      tk('2', 'job', '2026-12-01T00:00:00Z', 'wh', [['a', 5]]),
+    ], new Set());
+    const r = slowestMovers(m, now, 55, () => 5, ['a', 'b']).sort((x, y) => x.perDay - y.perDay);
+    expect(r[0]).toMatchObject({ item_id: 'b', moved: 0, lastOut: null });
+    expect(r[1].moved).toBe(5);
   });
 });

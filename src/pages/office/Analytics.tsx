@@ -7,7 +7,7 @@ import { minMax } from '../../lib/calc';
 import { readiness } from '../../lib/readiness';
 import { money, ticketCode, TYPE_LABEL, when } from '../../lib/format';
 import type { TicketType } from '../../lib/types';
-import { DAY, dailyValues, forecast, usageRecommendations, yearOverYear, type Decision, type UsageRec, monthlySpend, movements, pctChange, perItem, periods, series, slowMovers, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
+import { DAY, dailyValues, forecast, usageRecommendations, yearOverYear, type Decision, type UsageRec, monthlySpend, movements, pctChange, perItem, periods, series, slowMovers, slowestMovers, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
 import { systemCost, useBuildBook } from '../../lib/build';
 import StockChart from '../../components/StockChart';
 import { ErrorMsg, Sheet } from '../../components/ui';
@@ -82,7 +82,7 @@ export default function Analytics() {
 
   const now = useMemo(() => new Date(), []);
   const cost = (id: string) => Number(itemById(id)?.unit_cost) || 0;
-  const moves = useMemo(() => movements(tickets), [tickets]);
+  const moves = useMemo(() => movements(tickets, new Set(trucks.map((t) => t.id))), [tickets, trucks]);
   const firstAt = moves.length ? moves.reduce((a, m) => (m.at < a ? m.at : a), moves[0].at) : null;
   const historyDays = firstAt ? Math.max(1, Math.round((now.getTime() - firstAt.getTime()) / DAY)) : 0;
 
@@ -144,7 +144,18 @@ export default function Analytics() {
     return { labels: ps.slice(firstIdx).map((p) => p.label), purchased: pick('purchased'), loaded: pick('loaded'), sold: pick('sold') };
   }, [moves, grain, now, firstAt]);
 
-  const tr = useMemo(() => trends(moves, 'out', now, win), [moves, now, win]);
+  // Rising/falling compare two equal windows: 90 days each once there's 180 days of history, half the history until then.
+  const trendDays = Math.min(win, Math.max(7, Math.floor(historyDays / 2)));
+  const tr = useMemo(() => trends(moves, 'out', now, trendDays), [moves, now, trendDays]);
+
+  // Slowest movers over the history there is (up to 90 days), with the dollars sitting and when each last went out.
+  const slowDays = Math.min(90, Math.max(1, historyDays));
+  const slowest = useMemo(() => slowestMovers(moves, now, slowDays, (id) => qty(id, warehouse?.id), items.filter((i) => i.active && i.strategy !== 'job').map((i) => i.id))
+    .map((x) => ({ ...x, i: itemById(x.item_id)!, value: x.onHand * cost(x.item_id) }))
+    .sort((a, b) => a.perDay - b.perDay || b.value - a.value),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [moves, now, slowDays, items, qty, warehouse]);
+  const stillCash = slowest.filter((x) => x.moved <= 0).reduce((t, x) => t + x.value, 0);
 
   // ----- Day-by-day value and spending, for the stock-style chart and the monthly table -----
   const daily = useMemo(() => {
@@ -686,8 +697,8 @@ export default function Analytics() {
         </section>
 
         <div className="grid2" style={{ alignItems: 'start' }}>
-          <TrendTable title="Rising" hint={`Moved out, last ${win} days vs the ${win} before`} rows={tr.rising.slice(0, 10)} name={name} sku={sku} />
-          <TrendTable title="Falling" hint={`Moved out, last ${win} days vs the ${win} before`} rows={tr.falling.slice(0, 10)} name={name} sku={sku} />
+          <TrendTable title="Rising" hint={`Pieces moved out, last ${trendDays} days vs the ${trendDays} before${trendDays < win ? ` (half the ${historyDays} days of history; grows to ${win})` : ''}`} rows={tr.rising.slice(0, 10)} name={name} sku={sku} />
+          <TrendTable title="Falling" hint={`Pieces moved out, last ${trendDays} days vs the ${trendDays} before${trendDays < win ? ` (half the ${historyDays} days of history; grows to ${win})` : ''}`} rows={tr.falling.slice(0, 10)} name={name} sku={sku} />
         </div>
 
         <div className="grid2" style={{ alignItems: 'start' }}>
@@ -734,12 +745,24 @@ export default function Analytics() {
         </section>
 
         <section className="card flush">
-          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}><h2>Slowest movers (90 days)</h2><div className="small muted">In the warehouse, with at least 90 days of history: least moved out first, then most dollars sitting. Zero = dead stock.</div></div>
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
+            <h2>Slowest movers <span className="small muted" style={{ fontWeight: 400 }}>· last {slowDays} days</span></h2>
+            <div className="small muted">Everything in the warehouse, slowest first (pieces out per day tracked), then most dollars sitting. {money(stillCash)} is in items that haven't gone out once{slowDays < 90 ? `. Only ${slowDays} days of history: some of these are spares or seasonal, not dead` : ''}.</div>
+          </div>
           <div className="tbl"><table>
-            <thead><tr><th>Item</th><th className="num">Moved out (90d)</th><th className="num">On hand</th><th className="num">$ tied up</th></tr></thead>
+            <thead><tr><th>Item</th><th className="num">Moved out</th><th className="num">Per month</th><th className="num">Last out</th><th className="num">On hand</th><th className="num">$ tied up</th></tr></thead>
             <tbody>
-              {k.slow.slice(0, 15).map((d) => <tr key={d.item_id}><td>{d.i.name}<div className="small muted mono">{d.i.sku}</div></td><td className="num mono" style={d.moved <= 0 ? { color: 'var(--warn)', fontWeight: 800 } : undefined}>{num(d.moved)}</td><td className="num mono">{num(d.onHand)}</td><td className="num mono">{Number(d.i.unit_cost) > 0 ? money(d.value) : 'no cost'}</td></tr>)}
-              {!k.slow.length && <tr><td colSpan={4} className="muted">No item has 90 days of history yet{firstAt ? `. The first ones qualify around ${new Date(firstAt.getTime() + 90 * DAY).toLocaleDateString()}` : ''}. Until then, “slow” would just mean “new”.</td></tr>}
+              {slowest.slice(0, 25).map((d) => (
+                <tr key={d.item_id}>
+                  <td><Link to={`/items/${d.item_id}`}>{d.i.name}</Link><div className="small muted mono">{d.i.sku}</div></td>
+                  <td className="num mono" style={d.moved <= 0 ? { color: 'var(--warn)', fontWeight: 800 } : undefined}>{num(d.moved)}</td>
+                  <td className="num mono">{d.moved > 0 ? (d.perDay * 30).toFixed(1) : '0'}</td>
+                  <td className="num mono">{d.lastOut ? `${Math.round((now.getTime() - d.lastOut.getTime()) / DAY)}d ago` : <span style={{ color: 'var(--warn)', fontWeight: 700 }}>never</span>}</td>
+                  <td className="num mono">{num(d.onHand)}</td>
+                  <td className="num mono">{Number(d.i.unit_cost) > 0 ? money(d.value) : 'no cost'}</td>
+                </tr>
+              ))}
+              {!slowest.length && <tr><td colSpan={6} className="muted">Nothing in the warehouse.</td></tr>}
             </tbody>
           </table></div>
         </section>

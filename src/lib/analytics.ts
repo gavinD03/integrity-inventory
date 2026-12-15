@@ -25,7 +25,11 @@ export type LedgerTicket = {
 export type Bucket = 'purchased' | 'loaded' | 'sold' | 'out' | 'adjust';
 export type Movement = { item_id: string; at: Date; bucket: Bucket; qty: number; cost: number | null };
 
-export function movements(tickets: LedgerTicket[]): Movement[] {
+/**
+ * truckIds: when given, a job ticket that doesn't come off a truck (Scan job pulls straight from the warehouse)
+ * also counts as stock leaving the warehouse ('out').
+ */
+export function movements(tickets: LedgerTicket[], truckIds?: Set<string>): Movement[] {
   const byId = new Map(tickets.map((t) => [t.id, t]));
   const out: Movement[] = [];
   for (const t of tickets) {
@@ -50,7 +54,10 @@ export function movements(tickets: LedgerTicket[]): Movement[] {
         if (src.from_location_id) { push('loaded', -q); push('out', -q); } // back from a truck
         else { push('out', -q); push('sold', -q); }                         // swapped-out part back from a shop build
       }
-      else if (type === 'job') push('sold', q);
+      else if (type === 'job') {
+        push('sold', q);
+        if (truckIds && src.from_location_id && !truckIds.has(src.from_location_id)) push('out', q);
+      }
       else if (type === 'receive') push('purchased', q);
       else if (type === 'adjust') push('adjust', src.to_location_id ? q : -q);
     }
@@ -272,6 +279,24 @@ export function slowMovers(moves: Movement[], now: Date, days: number, onHand: (
   return ids
     .filter((id) => onHand(id) > 0 && seen.has(id) && seen.get(id)! <= since)
     .map((id) => ({ item_id: id, moved: Math.max(0, out.get(id) ?? 0), onHand: onHand(id) }));
+}
+
+/**
+ * Slowest movers over the history there is (up to `days`): every item with stock on hand, ranked by pieces
+ * moved out per day it was tracked. Items first seen inside the window are judged on the days since then.
+ */
+export function slowestMovers(moves: Movement[], now: Date, days: number, onHand: (id: string) => number, ids: string[]) {
+  const since = new Date(now.getTime() - days * DAY);
+  const seen = firstSeen(moves);
+  const out = perItem(moves, 'out', since, now);
+  const last = new Map<string, Date>();
+  for (const m of moves) if (m.bucket === 'out' && m.qty > 0) { const d = last.get(m.item_id); if (!d || m.at > d) last.set(m.item_id, m.at); }
+  return ids.filter((id) => onHand(id) > 0).map((id) => {
+    const from = seen.get(id) && seen.get(id)! > since ? seen.get(id)! : since;
+    const tracked = Math.max(1, Math.round((now.getTime() - from.getTime()) / DAY));
+    const moved = Math.max(0, out.get(id) ?? 0);
+    return { item_id: id, moved, onHand: onHand(id), tracked, perDay: moved / tracked, lastOut: last.get(id) ?? null };
+  });
 }
 
 export type Decision = { item_id: string; decision: 'approved' | 'declined'; new_usage: number; decided_at: string };
