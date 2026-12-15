@@ -1,14 +1,12 @@
-import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useData } from '../../lib/data';
 import { must, supabase } from '../../lib/supabase';
 import { ticketCode } from '../../lib/format';
 import { ErrorMsg, Stepper } from '../../components/ui';
 import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import type { Item } from '../../lib/types';
-import type { TruckJob } from './TechHome';
-import { useBuildBook } from '../../lib/build';
-import { matchJobLabel, whyNotOnTruck } from '../../lib/jobScan';
+import { parseJobCode, jobCode } from '../../lib/build';
 
 interface Line { item_id: string; qty: number; serial: string }
 
@@ -22,42 +20,14 @@ export default function CloseJob() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const [jobs, setJobs] = useState<TruckJob[]>([]);
-  const [job, setJob] = useState<TruckJob | null>(null);
-  const [installed, setInstalled] = useState(false);
-  const wantJob = params.get('job');
-  const book = useBuildBook();
-  const [scanNote, setScanNote] = useState<string | null>(null);
-  const [verified, setVerified] = useState<Set<number>>(new Set());
 
-  // Scanning the 4×6 job label opens that job with every part attached to it.
+  // A 4×6 job label goes to Scan job (check off parts, submit).
+  const nav = useNavigate();
   async function onJobLabel(code: string) {
-    const m = await matchJobLabel(code, jobs, book.systems);
-    if (m.kind === 'not-on-truck') { setScanNote(await whyNotOnTruck(m.label)); return true; }
-    if (m.kind !== 'job') return false;
-    pickJob(m.job);
-    setScanNote(m.also ? `Opened ${m.job.job_ref}, the next install. ${m.also} more ${m.also === 1 ? 'job uses' : 'jobs use'} this system: tap a different job above if it's not this one.` : null);
+    const n = parseJobCode(code);
+    if (n == null) return false;
+    nav(`/scan-job?job=${jobCode(n)}`);
     return true;
-  }
-
-  // Assigned jobs on this truck; opening one fills in every part attached to it.
-  useEffect(() => {
-    if (!truckId) return;
-    supabase.rpc('truck_jobs', { p_truck: truckId }).then(({ data }) => {
-      const list = ((data ?? []) as TruckJob[]).map((j) => ({ ...j, lines: (j.lines ?? []).map((l) => ({ ...l, planned: Number(l.planned), loaded: Number(l.loaded) })) }));
-      setJobs(list);
-      const pre = wantJob ? list.find((j) => j.job_id === wantJob) : undefined;
-      if (pre) pickJob(pre);
-    });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [truckId, wantJob]);
-
-  function pickJob(j: TruckJob | null) {
-    setJob(j); setKitId(null); setVerified(new Set());
-    if (!j) { setLines([]); setJobRef(''); return; }
-    setJobRef(`${j.job_ref}${j.customer_name ? ` · ${j.customer_name}` : ''}`);
-    // Start from what was loaded for the job, or what the job calls for if nothing was tagged to it.
-    setLines(j.lines.map((l) => ({ item_id: l.item_id, qty: l.loaded > 0 ? l.loaded : l.planned, serial: '' })).filter((l) => itemById(l.item_id)));
   }
 
   const usable = items; // every part, fittings included, in individual pieces
@@ -86,15 +56,6 @@ export default function CloseJob() {
     if (!truckId) return;
     setBusy(true); setError(null);
     try {
-      if (job) {
-        const res = must(await supabase.rpc('close_job', {
-          p_job: job.job_id, p_lines: active.map((l) => ({ item_id: l.item_id, qty: l.qty, serial: l.serial })), p_note: null,
-        })) as { ticket: { number: number } | null; order_installed: boolean };
-        setInstalled(res.order_installed);
-        setDone(res.ticket ? ticketCode({ type: 'job', number: res.ticket.number }) : `${job.job_ref} closed`);
-        await refresh();
-        return;
-      }
       const res = must(await supabase.rpc('submit_ticket', {
         p_type: 'job', p_from: truckId, p_to: null, p_job_ref: jobRef,
         p_lines: active.map((l) => ({ item_id: l.item_id, qty: l.qty, serial: l.serial })),
@@ -116,7 +77,7 @@ export default function CloseJob() {
         <div className="tech-head"><div style={{ fontSize: 24, fontWeight: 700 }}>Job closed</div></div>
         <div className="tech-body" style={{ gap: 12 }}>
           <div className="mono" style={{ fontSize: 20, color: 'var(--accent)' }}>{done}</div>
-          <div className="ok-msg">{total} {total === 1 ? 'part' : 'parts'} deducted from {locName(truckId)}. Serial numbers are linked to this job.{job ? ` ${job.job_ref} is closed.` : ''}{installed ? ' Every job on the order is closed, so the order is marked installed.' : ''}</div>
+          <div className="ok-msg">{total} {total === 1 ? 'part' : 'parts'} deducted from {locName(truckId)}. Serial numbers are linked to this job.</div>
           <Link className="btn dark block" to={back}>Back to my truck</Link>
         </div>
       </div>
@@ -131,32 +92,12 @@ export default function CloseJob() {
         <div className="sub">{locName(truckId)} · parts come off your truck</div>
       </div>
       <div className="tech-body" style={{ gap: 12 }}>
-        {jobs.length > 0 && (
-          <div className="field">
-            <div className="lbl">Close an assigned job</div>
-            <div className="chips">
-              {jobs.map((j) => (
-                <button key={j.job_id} className="chip" aria-pressed={job?.job_id === j.job_id} onClick={() => pickJob(job?.job_id === j.job_id ? null : j)}>
-                  {j.customer_name || j.job_ref} <span className="mono small">{j.job_ref}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {job ? (
-          <div className="note small">
-            <div><b>{job.customer_name || 'Customer'}</b> · {job.job_ref}{job.address ? ` · ${job.address}` : ''}</div>
-            <div>Every part attached to this job is filled in below. Lower anything you didn’t use (it stays on your truck) and add anything extra.</div>
-          </div>
-        ) : (
           <div className="field">
             <label htmlFor="job">Job # or customer</label>
             <input id="job" value={jobRef} onChange={(e) => setJobRef(e.target.value)} placeholder="e.g. 1042 – Smith" />
           </div>
-        )}
 
-        {!job && kits.length > 0 && (
+        {kits.length > 0 && (
           <div className="field">
             <div className="lbl">Start from a kit</div>
             <div className="chips">
@@ -176,22 +117,6 @@ export default function CloseJob() {
           note={(i) => `${qty(i.id, truckId)} on truck`}
           onOtherCode={onJobLabel}
         />
-        {scanNote && <div className="note small">{scanNote}</div>}
-        {!!job?.verify?.length && (
-          <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div style={{ fontWeight: 600 }}>Verify · checklist only, no stock moves</div>
-            {job.verify.map((v, i) => {
-              const it = v.item_id ? itemById(v.item_id) : undefined;
-              const on = verified.has(i);
-              return (
-                <label key={i} className="check" style={{ opacity: on ? 0.6 : 1 }}>
-                  <input type="checkbox" checked={on} onChange={(e) => setVerified((s) => { const n = new Set(s); if (e.target.checked) n.add(i); else n.delete(i); return n; })} />
-                  <span style={{ textDecoration: on ? 'line-through' : undefined }}>{v.page} · {it ? `${it.name}${v.qty > 1 ? ` ×${v.qty}` : ''}` : v.label}</span>
-                </label>
-              );
-            })}
-          </div>
-        )}
         <div className="picked-head">Used on this job{lines.length ? ` · ${lines.length}` : ''}</div>
         {lines.length === 0 && <div className="muted small">Tap a part above (or scan it), set how many, and it shows up here.</div>}
         {lines.map((l, idx) => {
@@ -203,7 +128,7 @@ export default function CloseJob() {
                 <ItemThumb item={it} size={40} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600 }}>{it.name}</div>
-                  <div className="small muted">{(job?.lines.find((x) => x.item_id === it.id)?.build ?? 0) > 0 ? 'Build part · ' : ''}On truck: {qty(it.id, truckId)}{it.strategy === 'job' ? ' · bought for this job' : ''}</div>
+                  <div className="small muted">On truck: {qty(it.id, truckId)}{it.strategy === 'job' ? ' · bought for this job' : ''}</div>
                 </div>
                 <Stepper value={l.qty} onChange={(v) => setLines(lines.map((x, i) => (i === idx ? { ...x, qty: v } : x)))} />
               </div>
@@ -220,8 +145,8 @@ export default function CloseJob() {
       </div>
       <div className="tech-foot">
         <ErrorMsg error={error} />
-        <button className="btn primary block" disabled={busy || (total === 0 && !job) || missingSerial} onClick={submit}>
-          {missingSerial ? 'Enter serial numbers to complete' : total === 0 ? (job ? (busy ? 'Closing…' : `Close ${job.job_ref} · no parts used`) : 'Add parts used') : busy ? 'Submitting…' : job ? `Close ${job.job_ref} · deduct ${total} ${total === 1 ? 'part' : 'parts'}` : `Complete job · deduct ${total} ${total === 1 ? 'part' : 'parts'}`}
+        <button className="btn primary block" disabled={busy || total === 0 || missingSerial} onClick={submit}>
+          {missingSerial ? 'Enter serial numbers to complete' : total === 0 ? 'Add parts used' : busy ? 'Submitting…' : `Complete job · deduct ${total} ${total === 1 ? 'part' : 'parts'}`}
         </button>
       </div>
     </div>

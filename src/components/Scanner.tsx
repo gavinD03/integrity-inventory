@@ -4,7 +4,7 @@ import { useData, type ScanResult } from '../lib/data';
 import { must, supabase } from '../lib/supabase';
 import type { Item } from '../lib/types';
 import { ErrorMsg } from './ui';
-import { parseJobCode } from '../lib/build';
+import { parseJobCode, jobCode } from '../lib/build';
 
 type Found = Extract<ScanResult, { kind: 'item' }>;
 
@@ -58,7 +58,7 @@ export default function Scanner({ title, onItem, onCapture, onOtherCode, onClose
         setUnknown(null);
       } else {
         navigator.vibrate?.([30, 40, 30]);
-        if (parseJobCode(code) != null) push(`${code.toUpperCase()} is a job label. This scanner is for items: scan job labels from the truck screen (My jobs, Load truck, or Close a job).`, 'warn');
+        if (parseJobCode(code) != null) { onClose(); nav(`/scan-job?job=${jobCode(parseJobCode(code)!)}`); return; }
         else if (isManager) setUnknown(code);
         else push(`Barcode ${code} not recognized. Search for the item instead.`, 'warn');
       }

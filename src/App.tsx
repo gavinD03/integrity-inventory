@@ -8,6 +8,7 @@ import Login from './pages/Login';
 import OfficeLayout from './components/OfficeLayout';
 import TechHome from './pages/tech/TechHome';
 import CloseJob from './pages/tech/CloseJob';
+import ScanJob from './pages/tech/ScanJob';
 import Dashboard from './pages/office/Dashboard';
 import ItemEdit from './pages/office/ItemEdit';
 import BulkBuy from './pages/office/BulkBuy';
@@ -67,6 +68,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<TechHome />} />
           <Route path="/job" element={<CloseJob />} />
+          <Route path="/scan-job" element={<ScanJob />} />
           {TRAINING_LIVE && <Route path="/training" element={<Training />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -95,6 +97,7 @@ export default function App() {
           </Route>
           {has('tech') && <Route path="/truck" element={<TechHome />} />}
           {has('tech') && <Route path="/job" element={<CloseJob />} />}
+          {has('tech', 'shop') && <Route path="/scan-job" element={<ScanJob />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </DataProvider>
@@ -135,6 +138,7 @@ export default function App() {
         </Route>
         <Route path="/truck" element={<TechHome />} />
         <Route path="/job" element={<CloseJob />} />
+        <Route path="/scan-job" element={<ScanJob />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </DataProvider>

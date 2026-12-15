@@ -67,6 +67,7 @@ export const FOLDERS: FolderDef[] = [
     id: 'tech', label: 'Tech', color: 'linear-gradient(160deg, #f2a33a, #d9731b)',
     apps: [
       { id: 'truck', label: 'Truck view', to: '/truck', icon: 'truck', roles: ['tech', ...M] },
+      { id: 'scanjob', label: 'Scan job', to: '/scan-job', icon: 'done', roles: ['tech', 'shop', ...M] },
       { id: 'closejob', label: 'Close a job', to: '/job', icon: 'done', roles: ['tech', ...M] },
     ],
   },

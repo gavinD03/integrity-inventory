@@ -10,17 +10,7 @@ import Scanner from '../../components/Scanner';
 import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import { ICONS, TRAINING_LIVE } from '../../lib/apps';
 import { jobTypeLabel, systemPullParts, useBuildBook } from '../../lib/build';
-import type { JobType } from '../../lib/types';
-import { matchJobLabel, whyNotOnTruck } from '../../lib/jobScan';
-
-export type TruckJob = {
-  job_id: string; job_ref: string; order_id: string; order_number: number; customer_name: string | null; address: string | null;
-  install_date: string | null; order_status: string; seq: number; job_type: string | null; tech_name: string | null; built: boolean;
-  /** planned = install parts + build parts still to move with the tech; build = how much of planned is build material. */
-  lines: { item_id: string; planned: number; loaded: number; build?: number }[];
-  /** Verify lines on the job's build pages: a checklist only, never moves stock. */
-  verify?: { item_id: string | null; qty: number; label: string; page: string }[];
-};
+import { parseJobCode, jobCode } from '../../lib/build';
 
 type SheetKind = null | 'load' | 'transfer' | 'return' | 'count' | 'done' | 'search';
 
@@ -55,9 +45,6 @@ export default function TechHome() {
     verify?: { key: string; text: string }[]; verified?: Set<string>;
   };
   const [checklist, setChecklist] = useState<Checklist | null>(null);
-  // Loading parts for one assigned job: the load ticket carries the job's reference.
-  const [loadJob, setLoadJob] = useState<TruckJob | null>(null);
-  const [jobs, setJobs] = useState<TruckJob[]>([]);
   const openSystem = (code: string) => {
     const sys = book.systems.find((x) => x.active && x.code.toUpperCase() === code.trim().toUpperCase());
     if (!sys) return false;
@@ -65,26 +52,13 @@ export default function TechHome() {
     return true;
   };
   const nav = useNavigate();
-  const [jobScan, setJobScan] = useState(false);
   const [jobScanNote, setJobScanNote] = useState<string | null>(null);
-  const jobLink = (j: TruckJob) => `/job?job=${j.job_id}${isManager && truckId ? `&truck=${truckId}` : ''}`;
-  const jobNeedsLoad = (j: TruckJob) => j.lines.some((l) => l.planned > Math.max(0, l.loaded));
-  const alsoNote = (j: TruckJob, also: number) => (also ? `Opened ${j.job_ref}, the next install. ${also} more ${also === 1 ? 'job uses' : 'jobs use'} this system: pick it from My jobs if it's not this one.` : null);
-  // Scan in the Load sheet: a job label loads that job's parts; a system barcode (not on any of this truck's jobs) opens the system checklist.
+  // Scan in the Load sheet: a job label opens Scan job; a system barcode (not on any of this truck's jobs) opens the system checklist.
   const onLoadScan = async (code: string) => {
-    const m = await matchJobLabel(code, jobs, book.systems);
-    if (m.kind === 'job') { openJobLoad(m.job); setJobScanNote(alsoNote(m.job, m.also)); return true; }
-    if (m.kind === 'not-on-truck') { setJobScanNote(await whyNotOnTruck(m.label)); return true; }
+    const n = parseJobCode(code);
+    if (n != null) { nav(`/scan-job?job=${jobCode(n)}`); return true; }
     return openSystem(code);
   };
-  // Scan from My jobs: load what's still missing, or go straight to closing the job once everything's on the truck.
-  async function onJobCard(code: string) {
-    setJobScan(false); setJobScanNote(null);
-    const m = await matchJobLabel(code, jobs, book.systems);
-    if (m.kind !== 'job') { setJobScanNote(m.kind === 'not-on-truck' ? await whyNotOnTruck(m.label) : `${code} isn't a job label.`); return; }
-    if (jobNeedsLoad(m.job)) { openJobLoad(m.job); setJobScanNote(alsoNote(m.job, m.also)); }
-    else nav(jobLink(m.job));
-  }
   const tick = (itemId: string, n: number, on: boolean) => {
     setChecklist((c) => { if (!c) return c; const t = new Set(c.ticked); if (on) t.add(itemId); else t.delete(itemId); return { ...c, ticked: t }; });
     setPick((p) => ({ ...p, [itemId]: Math.max(0, (p[itemId] ?? 0) + (on ? n : -n)) }));
@@ -108,8 +82,6 @@ export default function TechHome() {
     setIncoming((inc.data as Ticket[]) ?? []);
     setRecent((rec.data as Ticket[]) ?? []);
     setAudit(((aud.data as Audit[]) ?? [])[0] ?? null);
-    const tj = await supabase.rpc('truck_jobs', { p_truck: truckId });
-    setJobs(((tj.data ?? []) as TruckJob[]).map((j) => ({ ...j, lines: (j.lines ?? []).map((l) => ({ ...l, planned: Number(l.planned), loaded: Number(l.loaded) })) })));
   }, [truckId]);
 
   useEffect(() => { loadExtras(); }, [loadExtras]);
@@ -118,19 +90,7 @@ export default function TechHome() {
     setPick({}); setOrder([]); setError(null); setSheet(k);
     if (k === 'transfer') setDest(trucks.find((t) => t.id !== truckId)?.id ?? null);
   };
-  const close = () => { setSheet(null); setPick({}); setOrder([]); setError(null); setChecklist(null); setLoadJob(null); setJobScanNote(null); };
-  const verifyRows = (j: TruckJob) => (j.verify ?? []).map((v, i) => {
-    const it = v.item_id ? itemById(v.item_id) : undefined;
-    return { key: `${v.page}-${i}`, text: `${v.page} · ${it ? `${it.name}${v.qty > 1 ? ` ×${v.qty}` : ''}` : v.label}` };
-  });
-  const openJobLoad = (j: TruckJob) => {
-    open('load');
-    setLoadJob(j);
-    const lines = j.lines.map((l) => ({ item_id: l.item_id, qty: Math.max(0, l.planned - l.loaded), build: (l.build ?? 0) > 0 })).filter((l) => l.qty > 0 && itemById(l.item_id));
-    setChecklist({ title: `Load ${j.job_ref}`, sub: `${j.customer_name ?? 'Customer'}${j.install_date ? ` · ${new Date(j.install_date + 'T12:00').toLocaleDateString()}` : ''}`,
-      notes: j.address, empty: 'Everything for this job is already loaded on your truck.', lines, ticked: new Set(),
-      verify: verifyRows(j), verified: new Set() });
-  };
+  const close = () => { setSheet(null); setPick({}); setOrder([]); setError(null); setChecklist(null); setJobScanNote(null); };
 
   const fromTruck = sheet === 'transfer' || sheet === 'return';
   // Return can send back anything on the truck, including fittings loaded by the box.
@@ -160,10 +120,8 @@ export default function TechHome() {
         p_from: isT || isR ? truckId : warehouse.id,
         p_to: isT ? dest : isR ? warehouse.id : truckId,
         p_lines: chosen.map(([item_id, q]) => ({ item_id, qty: q })),
-        ...(type === 'load' && loadJob ? { p_job_ref: loadJob.job_ref } : {}),
       })) as { number: number };
       // Swapped/removed parts from the job's build pages go back to warehouse stock (once per job; no-op otherwise).
-      if (type === 'load' && loadJob) must(await supabase.rpc('post_job_load_returns', { p_job: loadJob.job_id }));
       const code = ticketCode({ type, number: res.number });
       setDone({
         code,
@@ -171,7 +129,7 @@ export default function TechHome() {
           ? `Removed from ${truck?.name}. Waiting for ${locName(dest)} to confirm receipt.`
           : isR
             ? `Returned from ${truck?.name} to the warehouse.`
-            : `Moved from the warehouse to ${truck?.name}${loadJob ? ` for ${loadJob.job_ref}` : ''}. The office can see this ticket now.`,
+            : `Moved from the warehouse to ${truck?.name}. The office can see this ticket now.`,
       });
       setSheet('done');
       setPick({});
@@ -258,35 +216,11 @@ export default function TechHome() {
           </div>
         ))}
 
-        {jobs.length > 0 && (
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
-              <div style={{ fontWeight: 700, fontSize: 17 }}>My jobs</div>
-              <button className="btn" onClick={() => { setJobScanNote(null); setJobScan(true); }}>Scan job label</button>
-            </div>
-            {jobScanNote && !sheet && <div className="note small">{jobScanNote}</div>}
-            {jobs.map((j) => {
-              const need = j.lines.reduce((t, l) => t + l.planned, 0);
-              const have = j.lines.reduce((t, l) => t + Math.min(l.planned, Math.max(0, l.loaded)), 0);
-              const allLoaded = need > 0 && have >= need;
-              return (
-                <div key={j.job_id} style={{ borderTop: '1px solid var(--line-2)', paddingTop: 10 }}>
-                  <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600 }}>{j.customer_name || 'Customer'} <span className="small muted mono">{j.job_ref}</span></div>
-                      <div className="small muted">{[j.install_date ? new Date(j.install_date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : null, jobTypeLabel((j.job_type ?? 'treatment') as JobType), j.address].filter(Boolean).join(' · ')}</div>
-                      <div className="small" style={{ marginTop: 2 }}>{need === 0 ? 'No parts to load for this job' : allLoaded ? `All ${need} parts loaded` : `${have} of ${need} parts loaded`}{j.built ? ' · system built' : ''}</div>
-                    </div>
-                  </div>
-                  <div className="row" style={{ gap: 8, marginTop: 8 }}>
-                    {need > 0 && !allLoaded && <button className="btn primary" onClick={() => openJobLoad(j)}>Load parts</button>}
-                    <Link className={`btn ${allLoaded || need === 0 ? 'primary' : ''}`} to={jobLink(j)}>Close job</Link>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontWeight: 700, fontSize: 17 }}>Jobs</div>
+          <div className="small muted">Scan the 4×6 job label, check the parts you take, submit.</div>
+          <Link className="btn primary block" to="/scan-job">Scan job label</Link>
+        </div>
 
         {audit && (
           <div className="card">
@@ -341,11 +275,10 @@ export default function TechHome() {
       </div>
 
 
-      {jobScan && <Scanner title="Scan the 4×6 job label" onCapture={onJobCard} onClose={() => setJobScan(false)} />}
 
       {(sheet === 'load' || sheet === 'transfer' || sheet === 'return') && (
         <Sheet
-          title={sheet === 'load' ? (loadJob ? `Load ${loadJob.job_ref}` : 'Load truck') : sheet === 'return' ? 'Return to warehouse' : 'Transfer to another truck'}
+          title={sheet === 'load' ? 'Load truck' : sheet === 'return' ? 'Return to warehouse' : 'Transfer to another truck'}
           sub={sheet === 'load' ? `Warehouse → ${truck.name}` : sheet === 'return' ? `${truck.name} → Warehouse` : `${truck.name} → ${locName(dest)}`}
           onClose={close}
           foot={
