@@ -299,6 +299,17 @@ export function slowestMovers(moves: Movement[], now: Date, days: number, onHand
   });
 }
 
+/** How many unmoved pieces of an item count as a spare (not dead stock), by unit cost. Anything past this is dead. */
+export function spareAllowance(unitCost: number): number {
+  if (unitCost >= 500) return 1;
+  if (unitCost >= 250) return 2;
+  if (unitCost >= 100) return 3;
+  if (unitCost >= 25) return 4;
+  if (unitCost >= 10) return 5;
+  return 6;
+}
+export const DEAD_STOCK_TARGET = 0.05;
+
 export type Decision = { item_id: string; decision: 'approved' | 'declined'; new_usage: number; decided_at: string };
 export type UsageRec = {
   item_id: string;

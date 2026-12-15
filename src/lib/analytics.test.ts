@@ -154,3 +154,10 @@ describe('warehouse job pulls and slowest movers', () => {
     expect(r[1].moved).toBe(5);
   });
 });
+
+import { spareAllowance } from './analytics';
+describe('spareAllowance', () => {
+  it('allows fewer spares the pricier the part', () => {
+    expect([600, 500, 499, 250, 249, 100, 99, 25, 24, 10, 9.99, 0].map(spareAllowance)).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]);
+  });
+});

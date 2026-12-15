@@ -7,7 +7,7 @@ import { minMax } from '../../lib/calc';
 import { readiness } from '../../lib/readiness';
 import { money, ticketCode, TYPE_LABEL, when } from '../../lib/format';
 import type { TicketType } from '../../lib/types';
-import { DAY, dailyValues, forecast, usageRecommendations, yearOverYear, type Decision, type UsageRec, monthlySpend, movements, pctChange, perItem, periods, series, slowMovers, slowestMovers, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
+import { DAY, dailyValues, forecast, usageRecommendations, yearOverYear, type Decision, type UsageRec, monthlySpend, movements, pctChange, perItem, periods, series, slowMovers, slowestMovers, spareAllowance, DEAD_STOCK_TARGET, totals, trends, valuePerItem, type LedgerTicket, type Trend } from '../../lib/analytics';
 import { systemCost, useBuildBook } from '../../lib/build';
 import StockChart from '../../components/StockChart';
 import { ErrorMsg, Sheet } from '../../components/ui';
@@ -156,6 +156,23 @@ export default function Analytics() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [moves, now, slowDays, items, qty, warehouse]);
   const stillCash = slowest.filter((x) => x.moved <= 0).reduce((t, x) => t + x.value, 0);
+
+  // Dead stock: items with nothing out in the window. The first few pieces of each count as spares
+  // (fewer the pricier it is); only the pieces past that allowance count as dead.
+  const deadStock = useMemo(() => {
+    const rows = slowest.filter((x) => x.moved <= 0).map((x) => {
+      const c = cost(x.item_id); const allow = spareAllowance(c);
+      const over = Math.max(0, x.onHand - allow);
+      return { ...x, c, allow, over, spare$: Math.min(x.onHand, allow) * c, dead$: over * c };
+    }).sort((a, b) => b.dead$ - a.dead$ || b.spare$ - a.spare$);
+    const dead$ = rows.reduce((t, r) => t + r.dead$, 0);
+    const spare$ = rows.reduce((t, r) => t + r.spare$, 0);
+    const unpriced = rows.filter((r) => !(r.c > 0)).length;
+    return { rows, dead$, spare$, unpriced };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slowest]);
+  const deadPct = k.whValue > 0 ? deadStock.dead$ / k.whValue : null;
+  const provisional = historyDays < 90;
 
   // ----- Day-by-day value and spending, for the stock-style chart and the monthly table -----
   const daily = useMemo(() => {
@@ -514,7 +531,10 @@ export default function Analytics() {
             sub={<>{k.turnover == null ? 'Needs movement to calculate' : `${k.turnover >= target ? 'On target' : `Below target (${Math.round(365 / target)} days of supply)`} · ≈ ${Math.round(k.daysOfSupply ?? 0)} days on hand`} · <button className="linklike" onClick={editTarget}>change target</button></>} />
           <Kpi label="At or below min" value={String(k.lowItems.length)} sub={<Link to="/inventory?tab=reorder">Open Reorder</Link>} tone={k.lowItems.length ? 'warn' : undefined} />
           <Kpi label="Out of stock (moving items)" value={String(k.stockouts.length)} sub={k.stockouts.slice(0, 2).map((i) => i.name).join(', ') || 'None'} tone={k.stockouts.length ? 'warn' : undefined} />
-          <Kpi label="Dead stock (no movement 90 days)" value={k.slow.length ? money(k.dead.reduce((t, d) => t + d.value, 0)) : '—'} sub={k.slow.length ? `${k.dead.length} items sitting in the warehouse` : `Needs 90 days of history${firstAt ? ` (from ${new Date(firstAt.getTime() + 90 * DAY).toLocaleDateString()})` : ''}`} />
+          <Kpi label={`Dead stock${provisional ? ' (provisional)' : ''} · target ${Math.round(DEAD_STOCK_TARGET * 100)}%`}
+            value={deadPct == null ? '—' : `${(deadPct * 100).toFixed(1)}%`}
+            tone={deadPct != null && deadPct > DEAD_STOCK_TARGET ? 'warn' : undefined}
+            sub={<>{money(deadStock.dead$)} of {money(k.whValue)} warehouse value · {money(deadStock.spare$)} held as spares{deadStock.unpriced ? ` · ${deadStock.unpriced} unpriced` : ''}{provisional ? ` · not moved in ${slowDays} days; true 90-day number from ${firstAt ? new Date(firstAt.getTime() + 90 * DAY).toLocaleDateString() : '—'}` : ''}</>} />
           <Kpi label={`Count accuracy · target ${accTarget}%`} value={lastAcc ? `${accPct(lastAcc).toFixed(1)}%` : '—'}
             tone={lastAcc ? (accPct(lastAcc) >= accTarget ? 'up' : 'warn') : undefined}
             sub={<>{lastAcc ? `Audit #${lastAcc.number}: ${lastAcc.ok} of ${lastAcc.lines} lines within tolerance (${lastAcc.exact} exact) · ${accBand(accPct(lastAcc))}` : 'Complete an audit to measure'} · <button className="linklike" onClick={editAccTarget}>change target</button></>} />
@@ -740,6 +760,29 @@ export default function Analytics() {
                 </tr>
               ))}
               {!sysCosts.length && <tr><td colSpan={4} className="muted">No active systems yet.</td></tr>}
+            </tbody>
+          </table></div>
+        </section>
+
+        <section className="card flush">
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
+            <h2>Dead stock · spare check <span className="small muted" style={{ fontWeight: 400 }}>· nothing out in {slowDays} days</span></h2>
+            <div className="small muted">Each unmoved item keeps a few pieces as spares: 1 at $500+, 2 at $250–499, 3 at $100–249, 4 at $25–99, 5 at $10–24, 6 under $10. Pieces past that count as dead. Dead: <b>{money(deadStock.dead$)}</b>{deadPct != null ? ` (${(deadPct * 100).toFixed(1)}% of warehouse value, target ${Math.round(DEAD_STOCK_TARGET * 100)}%)` : ''} · spares: {money(deadStock.spare$)}.</div>
+          </div>
+          <div className="tbl"><table>
+            <thead><tr><th>Item</th><th className="num">Unit cost</th><th className="num">On hand</th><th className="num">Spares allowed</th><th>Check</th><th className="num">Dead $</th></tr></thead>
+            <tbody>
+              {deadStock.rows.map((d) => (
+                <tr key={d.item_id}>
+                  <td><Link to={`/items/${d.item_id}`}>{d.i.name}</Link><div className="small muted mono">{d.i.sku}</div></td>
+                  <td className="num mono">{d.c > 0 ? money(d.c) : 'no cost'}</td>
+                  <td className="num mono">{num(d.onHand)}</td>
+                  <td className="num mono">{d.allow}</td>
+                  <td>{d.over > 0 ? <span className="pill warn">{num(d.over)} over</span> : <span className="pill grey">Within spares</span>}</td>
+                  <td className="num mono" style={d.dead$ > 0 ? { fontWeight: 700 } : { color: 'var(--muted)' }}>{money(d.dead$)}</td>
+                </tr>
+              ))}
+              {!deadStock.rows.length && <tr><td colSpan={6} className="muted">Everything in the warehouse has gone out at least once in this window.</td></tr>}
             </tbody>
           </table></div>
         </section>
