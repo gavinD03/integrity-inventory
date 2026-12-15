@@ -213,7 +213,7 @@ export default function ItemEdit() {
                 </Field>
               )}
               <Field label="Avg usage per month (pieces)" id="i-use" hint={`Source: ${f.usage_source}`}><NumInput id="i-use" value={f.monthly_usage} onChange={(v) => set('monthly_usage', v ?? 0)} /></Field>
-              <Field label="Monthly swing (std. dev.)" id="i-sd" hint="How much usage varies month to month"><NumInput id="i-sd" value={f.usage_sd} onChange={(v) => set('usage_sd', v ?? 0)} /></Field>
+              <Field label="Monthly swing (std. dev.)" id="i-sd" hint={!(Number(f.monthly_usage) > 0) && Number(f.usage_sd) > 0 ? 'Usage 0 with a swing = used occasionally. Min/max comes from the swing alone.' : 'How much usage varies month to month'}><NumInput id="i-sd" value={f.usage_sd} onChange={(v) => set('usage_sd', v ?? 0)} /></Field>
               {f.strategy === 'truck'
                 ? <Field label="Truck par" id="i-par" hint="Target stock per truck"><NumInput id="i-par" value={f.truck_par} onChange={(v) => set('truck_par', v ?? 0)} /></Field>
                 : <Field label="Truck par" id="i-par" hint="Only truck-stock items have a par"><input id="i-par" value="—" disabled /></Field>}

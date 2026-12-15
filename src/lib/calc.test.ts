@@ -61,3 +61,18 @@ describe('minMax', () => {
     expect(minMax({ ...base, strategy: 'job' }, settings).perJob).toBe(true);
   });
 });
+
+import { isOccasional, readiness } from './readiness';
+describe('occasional use (usage 0, swing > 0)', () => {
+  it('counts as usage and gets a min/max from the swing', () => {
+    const it0 = { ...base, monthly_usage: 0, usage_sd: 4, lead_days: 14 };
+    expect(isOccasional(it0)).toBe(true);
+    expect(readiness(it0).canCalc).toBe(true);
+    const mm = minMax(it0, settings);
+    expect(mm.min).toBeGreaterThan(0);
+    expect(mm.max).toBeGreaterThan(mm.min);
+  });
+  it('usage 0 and no swing is still no usage', () => {
+    expect(readiness({ ...base, monthly_usage: 0, usage_sd: 0 }).canCalc).toBe(false);
+  });
+});
