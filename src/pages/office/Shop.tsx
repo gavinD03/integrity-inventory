@@ -48,7 +48,8 @@ function PageCard({ label, c }: { label: string; c: BuildComponent }) {
 }
 
 /**
- * Shop: scan a job label or a system from the scan book, see its build sheet, then Build Now or Already Built.
+ * Shop: scan a job label or a system from the scan book, see its build sheet, then mark it built.
+ * Every build goes through Build mode (the old /shop route renders it too): the parts are committed, not taken from stock.
  * buildMode: the Build mode app. Building commits the parts to the job without taking them from stock; they move
  * warehouse → truck when the tech loads the job, and come off the truck when the job is closed.
  */

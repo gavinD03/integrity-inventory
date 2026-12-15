@@ -87,7 +87,7 @@ export default function App() {
             <Route path="/orders/:id" element={<OrderEdit />} />
             <Route path="/lookbook" element={<Lookbook />} />
             {has('dispatch', 'shop') && <Route path="/pull" element={<PullList />} />}
-            {has('shop') && <Route path="/shop" element={<Shop />} />}
+            {has('shop') && <Route path="/shop" element={<Shop buildMode key="build-mode" />} />}
             {has('shop') && <Route path="/build-mode" element={<Shop buildMode key="build-mode" />} />}
             {has('dispatch') && <Route path="/print/jobs" element={<PrintJobs />} />}
             {has('dispatch', 'shop') && <Route path="/print/systems" element={<PrintSystems />} />}
@@ -112,7 +112,7 @@ export default function App() {
           <Route path="/orders/new" element={<OrderEdit />} />
           <Route path="/orders/:id" element={<OrderEdit />} />
           <Route path="/pull" element={<PullList />} />
-          <Route path="/shop" element={<Shop />} />
+          <Route path="/shop" element={<Shop buildMode key="build-mode" />} />
           <Route path="/build-mode" element={<Shop buildMode key="build-mode" />} />
           <Route path="/build-book" element={<BuildBook />} />
           <Route path="/lookbook" element={<Lookbook />} />
