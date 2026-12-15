@@ -58,7 +58,7 @@ export default function Scanner({ title, onItem, onCapture, onOtherCode, onClose
         setUnknown(null);
       } else {
         navigator.vibrate?.([30, 40, 30]);
-        if (parseJobCode(code) != null) push(`${code.toUpperCase()} is a job label. Scan it from My jobs, Load or Close a job on the truck it's assigned to.`, 'warn');
+        if (parseJobCode(code) != null) push(`${code.toUpperCase()} is a job label. This scanner is for items: scan job labels from the truck screen (My jobs, Load truck, or Close a job).`, 'warn');
         else if (isManager) setUnknown(code);
         else push(`Barcode ${code} not recognized. Search for the item instead.`, 'warn');
       }

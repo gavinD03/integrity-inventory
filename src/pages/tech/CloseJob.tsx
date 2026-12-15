@@ -8,7 +8,7 @@ import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import type { Item } from '../../lib/types';
 import type { TruckJob } from './TechHome';
 import { useBuildBook } from '../../lib/build';
-import { matchJobLabel } from '../../lib/jobScan';
+import { matchJobLabel, whyNotOnTruck } from '../../lib/jobScan';
 
 interface Line { item_id: string; qty: number; serial: string }
 
@@ -33,7 +33,7 @@ export default function CloseJob() {
   // Scanning the 4×6 job label opens that job with every part attached to it.
   async function onJobLabel(code: string) {
     const m = await matchJobLabel(code, jobs, book.systems);
-    if (m.kind === 'not-on-truck') { setScanNote(`${m.label} isn't an open job on this truck.`); return true; }
+    if (m.kind === 'not-on-truck') { setScanNote(await whyNotOnTruck(m.label)); return true; }
     if (m.kind !== 'job') return false;
     pickJob(m.job);
     setScanNote(m.also ? `Opened ${m.job.job_ref}, the next install. ${m.also} more ${m.also === 1 ? 'job uses' : 'jobs use'} this system: tap a different job above if it's not this one.` : null);

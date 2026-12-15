@@ -11,7 +11,7 @@ import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import { ICONS, TRAINING_LIVE } from '../../lib/apps';
 import { jobTypeLabel, systemPullParts, useBuildBook } from '../../lib/build';
 import type { JobType } from '../../lib/types';
-import { matchJobLabel } from '../../lib/jobScan';
+import { matchJobLabel, whyNotOnTruck } from '../../lib/jobScan';
 
 export type TruckJob = {
   job_id: string; job_ref: string; order_id: string; order_number: number; customer_name: string | null; address: string | null;
@@ -74,14 +74,14 @@ export default function TechHome() {
   const onLoadScan = async (code: string) => {
     const m = await matchJobLabel(code, jobs, book.systems);
     if (m.kind === 'job') { openJobLoad(m.job); setJobScanNote(alsoNote(m.job, m.also)); return true; }
-    if (m.kind === 'not-on-truck') return false;
+    if (m.kind === 'not-on-truck') { setJobScanNote(await whyNotOnTruck(m.label)); return true; }
     return openSystem(code);
   };
   // Scan from My jobs: load what's still missing, or go straight to closing the job once everything's on the truck.
   async function onJobCard(code: string) {
     setJobScan(false); setJobScanNote(null);
     const m = await matchJobLabel(code, jobs, book.systems);
-    if (m.kind !== 'job') { setJobScanNote(m.kind === 'not-on-truck' ? `${m.label} isn't an open job on this truck.` : `${code} isn't a job label.`); return; }
+    if (m.kind !== 'job') { setJobScanNote(m.kind === 'not-on-truck' ? await whyNotOnTruck(m.label) : `${code} isn't a job label.`); return; }
     if (jobNeedsLoad(m.job)) { openJobLoad(m.job); setJobScanNote(alsoNote(m.job, m.also)); }
     else nav(jobLink(m.job));
   }

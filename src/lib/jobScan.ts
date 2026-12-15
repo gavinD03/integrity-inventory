@@ -29,3 +29,20 @@ export async function matchJobLabel<J extends { job_id: string }>(
   const matches = truckJobs.filter((j) => ids.has(j.job_id));
   return matches.length ? { kind: 'job', job: matches[0], also: matches.length - 1 } : { kind: 'none' };
 }
+
+/** Why a scanned job label isn't an open job on this truck, in plain words for the tech. */
+export async function whyNotOnTruck(label: string): Promise<string> {
+  const n = parseJobCode(label);
+  if (n == null) return `${label} isn't an open job on this truck.`;
+  const { data } = await supabase.from('jobs')
+    .select('seq, closed_at, order:orders(number, status, tech_id, customer_name)')
+    .eq('number', n).maybeSingle();
+  const j = data as { seq: number; closed_at: string | null; order: { number: number; status: string; tech_id: string | null; customer_name: string | null } | null } | null;
+  if (!j || !j.order) return `${label} isn't assigned to this truck. Ask the office to assign the order to this truck's tech.`;
+  const ref = `O-${String(j.order.number).padStart(4, '0')} job ${j.seq}${j.order.customer_name ? ` (${j.order.customer_name})` : ''}`;
+  if (j.closed_at) return `${label} is ${ref}, and it's already closed.`;
+  if (j.order.status === 'installed') return `${label} is ${ref}. That order is already marked installed.`;
+  if (j.order.status === 'cancelled') return `${label} is ${ref}. That order was cancelled.`;
+  if (!j.order.tech_id) return `${label} is ${ref}, but no tech is assigned to the order. Assign one on the order, then scan again.`;
+  return `${label} is ${ref}, assigned to a different tech's truck.`;
+}
