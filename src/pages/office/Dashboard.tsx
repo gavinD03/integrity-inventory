@@ -22,9 +22,11 @@ interface Row {
   mm: ReturnType<typeof minMax>;
   rd: ReturnType<typeof readiness>;
   wh: number;
+  /** Warehouse pieces committed to Build-mode jobs that haven't loaded yet (subtracted before judging reorder). */
+  held: number;
   onTrucks: number;
   onOrder: number;
-  /** Warehouse + on order is at or below min. Needs usage (or a manual min) to be judged at all. */
+  /** Warehouse (less committed) + on order is at or below min. Needs usage (or a manual min) to be judged at all. */
   reorder: boolean;
   /** Suggested order to get warehouse + on order back to max, in whole boxes for box items. */
   order: { pieces: number; boxes: number | null };
@@ -34,7 +36,7 @@ interface Row {
 const boxStep = (i: Item) => (i.mode === 'box' ? Math.max(1, Number(i.units_per_box) || 1) : 1);
 
 export default function Dashboard() {
-  const { items, settings, qty, warehouse, trucks, breaks, refresh } = useData();
+  const { items, settings, qty, committed, warehouse, trucks, breaks, refresh } = useData();
   const orders = useOrders();
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'stock';
@@ -56,14 +58,16 @@ export default function Dashboard() {
     const wh = qty(i.id, warehouse?.id);
     const onTrucks = trucks.reduce((t, tr) => t + qty(i.id, tr.id), 0);
     const onOrder = orders.onOrder.get(i.id) ?? 0;
-    const position = wh + onOrder;
+    // Parts committed to Build-mode jobs are still on the shelf but already spoken for.
+    const held = Math.min(committed(i.id), Math.max(0, wh));
+    const position = wh - held + onOrder;
     return {
-      item: i, mm, rd, wh, onTrucks, onOrder,
+      item: i, mm, rd, wh, held, onTrucks, onOrder,
       reorder: rd.canCalc && position <= mm.min,
       order: orderQty(i, position, mm.max),
       hasBreak: breaks.some((b) => b.item_id === i.id && b.min_qty > 1),
     };
-  }), [items, settings, qty, warehouse, trucks, breaks, orders.onOrder]);
+  }), [items, settings, qty, committed, warehouse, trucks, breaks, orders.onOrder]);
 
   const reorders = rows.filter((r) => r.reorder);
   const refreshAll = async () => { await Promise.all([refresh(), orders.reload()]); };
@@ -249,7 +253,7 @@ function AddItem({ rows, onAdd, scanTitle, placeholder }: { rows: Row[]; onAdd: 
       {last && <div className="small ok-msg">{last}</div>}
       {matches.map((r) => (
         <div key={r.item.id} className="pick-row">
-          <div className="grow"><div style={{ fontWeight: 600 }}>{r.item.name}</div><div className="small muted"><span className="mono">{r.item.sku}</span> · have {r.wh}{r.onOrder ? ` · ${r.onOrder} on order` : ''}</div></div>
+          <div className="grow"><div style={{ fontWeight: 600 }}>{r.item.name}</div><div className="small muted"><span className="mono">{r.item.sku}</span> · have {r.wh}{r.held ? ` (${r.held} committed)` : ''}{r.onOrder ? ` · ${r.onOrder} on order` : ''}</div></div>
           <button className="btn sm" onClick={() => { setLast(onAdd(r, boxStep(r.item))); setSearch(''); }}>+ Add</button>
         </div>
       ))}
@@ -348,7 +352,7 @@ function ReorderTab({ rows, openOrders, onPlaced, onChanged, receive }: {
                 <div className="grow">
                   <div style={{ fontWeight: 600 }}>{r.item.name} {manual && <span className="pill grey">Added</span>}</div>
                   <div className="small muted">
-                    <span className="mono">{r.item.sku}</span> · have {r.wh}{r.onOrder ? ` + ${r.onOrder} on order` : ''}{r.rd.canCalc ? ` · min ${r.mm.min} / max ${r.mm.max}` : ''}
+                    <span className="mono">{r.item.sku}</span> · have {r.wh}{r.held ? ` (${r.held} committed)` : ''}{r.onOrder ? ` + ${r.onOrder} on order` : ''}{r.rd.canCalc ? ` · min ${r.mm.min} / max ${r.mm.max}` : ''}
                     {Number(r.item.unit_cost) > 0 ? ` · ${money(qty * Number(r.item.unit_cost))}` : ' · no price'}
                     {r.item.mode === 'box' && r.item.units_per_box ? ` · ${Math.round((qty / r.item.units_per_box) * 10) / 10} bx` : ''}
                   </div>

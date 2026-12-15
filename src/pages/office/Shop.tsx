@@ -47,8 +47,12 @@ function PageCard({ label, c }: { label: string; c: BuildComponent }) {
             );
 }
 
-/** Shop: scan a job label or a system from the scan book, see its build sheet, then Build Now or Already Built. */
-export default function Shop() {
+/**
+ * Shop: scan a job label or a system from the scan book, see its build sheet, then Build Now or Already Built.
+ * buildMode: the Build mode app. Building commits the parts to the job without taking them from stock; they move
+ * warehouse → truck when the tech loads the job, and come off the truck when the job is closed.
+ */
+export default function Shop({ buildMode = false }: { buildMode?: boolean }) {
   const { itemById, settings, refresh } = useData();
   const book = useBuildBook();
   const byId = useMemo(() => new Map(book.components.map((c) => [c.id, c])), [book.components]);
@@ -82,13 +86,15 @@ export default function Shop() {
     setFound({ order, job });
   }
 
-  async function post(mode: 'build_now' | 'already_built') {
+  async function post(mode: 'build_now' | 'already_built' | 'committed') {
     if (!found?.job.id) return;
     setBusy(true); setError(null);
     try {
       const r = must(await supabase.rpc('post_build', { p_job: found.job.id, p_mode: mode, p_note: note || null })) as { moved_stock: boolean };
       await refresh();
-      setMsg(`${jobCode(found.job.number ?? 0)} marked ${mode === 'build_now' ? 'built' : 'already built'}. ${r.moved_stock ? 'Parts were taken from warehouse stock.' : 'No stock moved.'}`);
+      setMsg(mode === 'committed'
+        ? `${jobCode(found.job.number ?? 0)} built. Its parts are committed to the job and stay in warehouse stock until the tech loads it.`
+        : `${jobCode(found.job.number ?? 0)} marked ${mode === 'build_now' ? 'built' : 'already built'}. ${r.moved_stock ? 'Parts were taken from warehouse stock.' : 'No stock moved.'}`);
       setFound(null); setTyped('');
     } catch (e) {
       setError((e as Error).message);
@@ -103,7 +109,9 @@ export default function Shop() {
 
   return (
     <main className="page" style={{ maxWidth: 900 }}>
-      <div className="page-head"><h1>Shop builds</h1></div>
+      <div className="page-head">
+        <div><h1>{buildMode ? 'Build mode' : 'Shop builds'}</h1>{buildMode && <div className="muted">Build systems without taking parts out of inventory. Parts are committed to the job until the tech loads it.</div>}</div>
+      </div>
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <button className="btn primary block" style={{ minHeight: 56, fontSize: 18 }} onClick={() => setScan(true)}>Scan job label or system</button>
         <form className="row" style={{ flexWrap: 'nowrap' }} onSubmit={(e) => { e.preventDefault(); if (typed.trim()) lookup(typed); }}>
@@ -160,7 +168,7 @@ export default function Shop() {
             <div className="small muted">Install {new Date(`${found.order.requested_install_date}T12:00:00`).toLocaleDateString()}</div>
             {job.notes && <div className="note small"><b>Job note:</b> {job.notes}</div>}
             {(() => { const js = job.system_id ? book.systems.find((x) => x.id === job.system_id) : undefined; return js ? <div className="small"><b>System</b> <span className="mono">{js.code}</span> · {js.name}{js.notes ? <div className="note small" style={{ marginTop: 6 }}><b>System note:</b> {js.notes}</div> : null}</div> : null; })()}
-            {built && <div className="err">Already posted on {new Date(built.built_at).toLocaleString()} ({built.mode === 'build_now' ? 'built' : 'already built'}). Ask the warehouse manager to undo it if that was wrong.</div>}
+            {built && <div className="err">Already posted on {new Date(built.built_at).toLocaleString()} ({built.mode === 'build_now' ? 'built' : built.mode === 'committed' ? 'Build mode, parts committed' : 'already built'}). Ask the warehouse manager to undo it if that was wrong.</div>}
           </div>
 
           {comps.map(({ s, c }) => c && <PageCard key={s.key} label={s.label} c={c} />)}
@@ -177,11 +185,20 @@ export default function Shop() {
           {!built && (
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div className="field"><label htmlFor="b-note">Note (substitutions etc.)</label><input id="b-note" value={note} onChange={(e) => setNote(e.target.value)} /></div>
-              <div className="grid2">
-                <button className="btn primary block" style={{ minHeight: 56 }} disabled={busy} onClick={() => post('build_now')}>Build now</button>
-                <button className="btn block" style={{ minHeight: 56 }} disabled={busy} onClick={() => post('already_built')}>Already built</button>
-              </div>
-              <div className="small muted">Build now takes the parts from warehouse stock. Already built {settings.already_built_deducts ? 'also takes them (Inventory settings).' : 'only marks the job done; no stock moves (change this in Inventory settings).'}</div>
+              {buildMode ? (
+                <>
+                  <button className="btn primary block" style={{ minHeight: 56, fontSize: 18 }} disabled={busy} onClick={() => post('committed')}>Built · commit parts</button>
+                  <div className="small muted">Nothing leaves inventory now. Add, Swap and Remove lines move stock when the tech loads this job; Verify lines are a checklist only.</div>
+                </>
+              ) : (
+                <>
+                  <div className="grid2">
+                    <button className="btn primary block" style={{ minHeight: 56 }} disabled={busy} onClick={() => post('build_now')}>Build now</button>
+                    <button className="btn block" style={{ minHeight: 56 }} disabled={busy} onClick={() => post('already_built')}>Already built</button>
+                  </div>
+                  <div className="small muted">Build now takes the parts from warehouse stock. Already built {settings.already_built_deducts ? 'also takes them (Inventory settings).' : 'only marks the job done; no stock moves (change this in Inventory settings).'}</div>
+                </>
+              )}
             </div>
           )}
         </>

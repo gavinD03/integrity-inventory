@@ -34,6 +34,8 @@ interface Data {
   loading: boolean;
   refresh: () => Promise<void>;
   qty: (itemId: string, locationId: string | null | undefined) => number;
+  /** Warehouse pieces held for jobs built in Build mode and not loaded yet (still counted in warehouse stock). */
+  committed: (itemId: string) => number;
   itemById: (id: string) => Item | undefined;
   locName: (id: string | null | undefined) => string;
   warehouse: Location | undefined;
@@ -52,12 +54,13 @@ export function DataProvider({ me, children }: { me: Profile; children: ReactNod
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [skuCodes, setSkuCodes] = useState<SkuCode[]>([]);
   const [barcodes, setBarcodes] = useState<ItemBarcode[]>([]);
+  const [committedRows, setCommittedRows] = useState<{ item_id: string; qty: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [l, i, b, s, k, st, sup, sc, bc] = await Promise.all([
+      const [l, i, b, s, k, st, sup, sc, bc, cm] = await Promise.all([
         supabase.from('locations').select('*').eq('active', true).order('sort'),
         supabase.from('items').select('*').eq('active', true).order('name'),
         supabase.from('price_breaks').select('*').order('min_qty'),
@@ -67,6 +70,7 @@ export function DataProvider({ me, children }: { me: Profile; children: ReactNod
         me.role === 'manager' || me.role === 'owner' ? supabase.from('suppliers').select('*').order('name') : Promise.resolve({ data: [], error: null }),
         supabase.from('sku_codes').select('*').order('code'),
         supabase.from('item_barcodes').select('id, item_id, code, pieces_per_scan, label'),
+        supabase.rpc('committed_stock'),
       ]);
       setLocations(must(l) as Location[]);
       setItems((must(i) as Item[]).map(normItem));
@@ -77,6 +81,8 @@ export function DataProvider({ me, children }: { me: Profile; children: ReactNod
       setSkuCodes(must(sc) as SkuCode[]);
       setBarcodes((must(bc) as ItemBarcode[]).map((x) => ({ ...x, pieces_per_scan: Number(x.pieces_per_scan) })));
       setStock((must(st) as StockRow[]).map((r) => ({ ...r, qty: Number(r.qty) })));
+      // Committed stock is extra information: if it can't load, everything else still works.
+      setCommittedRows(cm.error ? [] : ((cm.data ?? []) as { item_id: string; qty: number }[]).map((r) => ({ item_id: r.item_id, qty: Number(r.qty) })));
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -94,6 +100,7 @@ export function DataProvider({ me, children }: { me: Profile; children: ReactNod
     const stockMap = new Map(stock.map((r) => [`${r.item_id}:${r.location_id}`, r.qty]));
     const itemMap = new Map(items.map((i) => [i.id, i]));
     const locMap = new Map(locations.map((l) => [l.id, l]));
+    const committedMap = new Map(committedRows.map((r) => [r.item_id, r.qty]));
     return {
       me,
       roles: rolesOf(me),
@@ -125,12 +132,13 @@ export function DataProvider({ me, children }: { me: Profile; children: ReactNod
       },
       supplierName: (id) => (id ? suppliers.find((x) => x.id === id)?.name ?? '—' : '—'),
       qty: (itemId, locId) => (locId ? stockMap.get(`${itemId}:${locId}`) ?? 0 : 0),
+      committed: (itemId) => committedMap.get(itemId) ?? 0,
       itemById: (id) => itemMap.get(id),
       locName: (id) => (id ? locMap.get(id)?.name ?? 'Unknown' : '—'),
       warehouse: locations.find((l) => l.kind === 'warehouse'),
       trucks: locations.filter((l) => l.kind === 'truck'),
     };
-  }, [me, locations, items, breaks, settings, kits, stock, suppliers, skuCodes, barcodes, loading, refresh]);
+  }, [me, locations, items, breaks, settings, kits, stock, suppliers, skuCodes, barcodes, committedRows, loading, refresh]);
 
   if (error && !value) return <div className="center-msg">Couldn't load data: {error}</div>;
   if (!value) return <div className="center-msg">Loading…</div>;

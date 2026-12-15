@@ -308,7 +308,7 @@ export interface Job {
 export interface Build {
   id: string;
   job_id: string;
-  mode: 'build_now' | 'already_built';
+  mode: 'build_now' | 'already_built' | 'committed';
   built_by: string | null;
   built_at: string;
   note: string | null;

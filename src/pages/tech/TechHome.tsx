@@ -16,7 +16,10 @@ import { matchJobLabel } from '../../lib/jobScan';
 export type TruckJob = {
   job_id: string; job_ref: string; order_id: string; order_number: number; customer_name: string | null; address: string | null;
   install_date: string | null; order_status: string; seq: number; job_type: string | null; tech_name: string | null; built: boolean;
-  lines: { item_id: string; planned: number; loaded: number }[];
+  /** planned = install parts + build parts still to move with the tech; build = how much of planned is build material. */
+  lines: { item_id: string; planned: number; loaded: number; build?: number }[];
+  /** Verify lines on the job's build pages: a checklist only, never moves stock. */
+  verify?: { item_id: string | null; qty: number; label: string; page: string }[];
 };
 
 type SheetKind = null | 'load' | 'transfer' | 'return' | 'count' | 'done' | 'search';
@@ -46,7 +49,11 @@ export default function TechHome() {
   // Load truck by system: scan a system barcode, tick parts off as you grab them. Nothing moves until the load is submitted.
   const book = useBuildBook();
   const compById = useMemo(() => new Map(book.components.map((c) => [c.id, c])), [book.components]);
-  type Checklist = { title: string; sub: string; notes?: string | null; empty: string; lines: { item_id: string; qty: number }[]; ticked: Set<string> };
+  type Checklist = {
+    title: string; sub: string; notes?: string | null; empty: string;
+    lines: { item_id: string; qty: number; build?: boolean }[]; ticked: Set<string>;
+    verify?: { key: string; text: string }[]; verified?: Set<string>;
+  };
   const [checklist, setChecklist] = useState<Checklist | null>(null);
   // Loading parts for one assigned job: the load ticket carries the job's reference.
   const [loadJob, setLoadJob] = useState<TruckJob | null>(null);
@@ -112,12 +119,17 @@ export default function TechHome() {
     if (k === 'transfer') setDest(trucks.find((t) => t.id !== truckId)?.id ?? null);
   };
   const close = () => { setSheet(null); setPick({}); setOrder([]); setError(null); setChecklist(null); setLoadJob(null); setJobScanNote(null); };
+  const verifyRows = (j: TruckJob) => (j.verify ?? []).map((v, i) => {
+    const it = v.item_id ? itemById(v.item_id) : undefined;
+    return { key: `${v.page}-${i}`, text: `${v.page} · ${it ? `${it.name}${v.qty > 1 ? ` ×${v.qty}` : ''}` : v.label}` };
+  });
   const openJobLoad = (j: TruckJob) => {
     open('load');
     setLoadJob(j);
-    const lines = j.lines.map((l) => ({ item_id: l.item_id, qty: Math.max(0, l.planned - l.loaded) })).filter((l) => l.qty > 0 && itemById(l.item_id));
+    const lines = j.lines.map((l) => ({ item_id: l.item_id, qty: Math.max(0, l.planned - l.loaded), build: (l.build ?? 0) > 0 })).filter((l) => l.qty > 0 && itemById(l.item_id));
     setChecklist({ title: `Load ${j.job_ref}`, sub: `${j.customer_name ?? 'Customer'}${j.install_date ? ` · ${new Date(j.install_date + 'T12:00').toLocaleDateString()}` : ''}`,
-      notes: j.address, empty: 'Everything for this job is already loaded on your truck.', lines, ticked: new Set() });
+      notes: j.address, empty: 'Everything for this job is already loaded on your truck.', lines, ticked: new Set(),
+      verify: verifyRows(j), verified: new Set() });
   };
 
   const fromTruck = sheet === 'transfer' || sheet === 'return';
@@ -150,6 +162,8 @@ export default function TechHome() {
         p_lines: chosen.map(([item_id, q]) => ({ item_id, qty: q })),
         ...(type === 'load' && loadJob ? { p_job_ref: loadJob.job_ref } : {}),
       })) as { number: number };
+      // Swapped/removed parts from the job's build pages go back to warehouse stock (once per job; no-op otherwise).
+      if (type === 'load' && loadJob) must(await supabase.rpc('post_job_load_returns', { p_job: loadJob.job_id }));
       const code = ticketCode({ type, number: res.number });
       setDone({
         code,
@@ -261,7 +275,7 @@ export default function TechHome() {
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 600 }}>{j.customer_name || 'Customer'} <span className="small muted mono">{j.job_ref}</span></div>
                       <div className="small muted">{[j.install_date ? new Date(j.install_date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : null, jobTypeLabel((j.job_type ?? 'treatment') as JobType), j.address].filter(Boolean).join(' · ')}</div>
-                      <div className="small" style={{ marginTop: 2 }}>{need === 0 ? 'No install parts on this job' : allLoaded ? `All ${need} install parts loaded` : `${have} of ${need} install parts loaded`}{j.built ? ' · system built' : ''}</div>
+                      <div className="small" style={{ marginTop: 2 }}>{need === 0 ? 'No parts to load for this job' : allLoaded ? `All ${need} parts loaded` : `${have} of ${need} parts loaded`}{j.built ? ' · system built' : ''}</div>
                     </div>
                   </div>
                   <div className="row" style={{ gap: 8, marginTop: 8 }}>
@@ -413,13 +427,28 @@ export default function TechHome() {
                   <ItemThumb item={i} size={40} />
                   <div className="grow">
                     <div style={{ fontWeight: 600, textDecoration: on ? 'line-through' : undefined }}>{i.name}</div>
-                    <div className="small muted">{[i.sku, `warehouse ${wh}`].filter(Boolean).join(' · ')}{wh < l.qty ? ' · not enough in warehouse' : ''}</div>
+                    <div className="small muted">{[l.build ? 'Build part' : null, i.sku, `warehouse ${wh}`].filter(Boolean).join(' · ')}{wh < l.qty ? ' · not enough in warehouse' : ''}</div>
                   </div>
                   <div className="mono" style={{ fontSize: 20, fontWeight: 700 }}>×{Number(l.qty.toFixed(2))}</div>
                 </label>
               );
             })}
             {!checklist.lines.length && <div className="small muted">{checklist.empty}</div>}
+            {!!checklist.verify?.length && (
+              <>
+                <div className="picked-head" style={{ marginTop: 10 }}>Verify · checklist only, no stock moves</div>
+                {checklist.verify.map((v) => {
+                  const on = !!checklist.verified?.has(v.key);
+                  return (
+                    <label key={v.key} className="pick-row" style={{ cursor: 'pointer', opacity: on ? 0.6 : 1 }}>
+                      <input type="checkbox" checked={on} style={{ width: 26, height: 26, flex: 'none' }} aria-label={`Verified ${v.text}`}
+                        onChange={(e) => setChecklist((c) => { if (!c) return c; const s = new Set(c.verified); if (e.target.checked) s.add(v.key); else s.delete(v.key); return { ...c, verified: s }; })} />
+                      <div className="grow" style={{ textDecoration: on ? 'line-through' : undefined }}>{v.text}</div>
+                    </label>
+                  );
+                })}
+              </>
+            )}
           </Sheet>
         );
       })()}

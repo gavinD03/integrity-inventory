@@ -53,6 +53,7 @@ export const FOLDERS: FolderDef[] = [
       { id: 'additem', label: 'Add item', to: '/items/new', icon: 'plus', roles: M },
       { id: 'pull', label: 'Pull list', to: '/pull', icon: 'pull', roles: ['dispatch', 'shop', ...M] },
       { id: 'shop', label: 'Shop builds', to: '/shop', icon: 'wrench', roles: ['shop', ...M] },
+      { id: 'buildmode', label: 'Build mode', to: '/build-mode', icon: 'stack', roles: ['shop', ...M] },
     ],
   },
   {

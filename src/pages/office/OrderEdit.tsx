@@ -189,7 +189,7 @@ export default function OrderEdit() {
                   <div className="row" style={{ justifyContent: 'space-between' }}>
                     <h2>Job {idx + 1} of {jobs.length}{j.number ? <span className="small muted mono"> · {jobCode(j.number)}</span> : null}</h2>
                     <div className="row">
-                      {built && <span className="pill ok">Built {new Date(built.built_at).toLocaleDateString()}{built.mode === 'already_built' ? ' (already built)' : ''}</span>}
+                      {built && <span className="pill ok">Built {new Date(built.built_at).toLocaleDateString()}{built.mode === 'already_built' ? ' (already built)' : built.mode === 'committed' ? ' (parts committed)' : ''}</span>}
                       {!built && jobs.length > 1 && <button type="button" className="btn sm" onClick={() => setJobs(jobs.filter((_, i) => i !== idx))}>Remove job</button>}
                     </div>
                   </div>

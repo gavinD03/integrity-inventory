@@ -28,6 +28,7 @@ export default function CloseJob() {
   const wantJob = params.get('job');
   const book = useBuildBook();
   const [scanNote, setScanNote] = useState<string | null>(null);
+  const [verified, setVerified] = useState<Set<number>>(new Set());
 
   // Scanning the 4×6 job label opens that job with every part attached to it.
   async function onJobLabel(code: string) {
@@ -52,7 +53,7 @@ export default function CloseJob() {
   }, [truckId, wantJob]);
 
   function pickJob(j: TruckJob | null) {
-    setJob(j); setKitId(null);
+    setJob(j); setKitId(null); setVerified(new Set());
     if (!j) { setLines([]); setJobRef(''); return; }
     setJobRef(`${j.job_ref}${j.customer_name ? ` · ${j.customer_name}` : ''}`);
     // Start from what was loaded for the job, or what the job calls for if nothing was tagged to it.
@@ -176,6 +177,21 @@ export default function CloseJob() {
           onOtherCode={onJobLabel}
         />
         {scanNote && <div className="note small">{scanNote}</div>}
+        {!!job?.verify?.length && (
+          <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontWeight: 600 }}>Verify · checklist only, no stock moves</div>
+            {job.verify.map((v, i) => {
+              const it = v.item_id ? itemById(v.item_id) : undefined;
+              const on = verified.has(i);
+              return (
+                <label key={i} className="check" style={{ opacity: on ? 0.6 : 1 }}>
+                  <input type="checkbox" checked={on} onChange={(e) => setVerified((s) => { const n = new Set(s); if (e.target.checked) n.add(i); else n.delete(i); return n; })} />
+                  <span style={{ textDecoration: on ? 'line-through' : undefined }}>{v.page} · {it ? `${it.name}${v.qty > 1 ? ` ×${v.qty}` : ''}` : v.label}</span>
+                </label>
+              );
+            })}
+          </div>
+        )}
         <div className="picked-head">Used on this job{lines.length ? ` · ${lines.length}` : ''}</div>
         {lines.length === 0 && <div className="muted small">Tap a part above (or scan it), set how many, and it shows up here.</div>}
         {lines.map((l, idx) => {
@@ -187,7 +203,7 @@ export default function CloseJob() {
                 <ItemThumb item={it} size={40} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600 }}>{it.name}</div>
-                  <div className="small muted">On truck: {qty(it.id, truckId)}{it.strategy === 'job' ? ' · bought for this job' : ''}</div>
+                  <div className="small muted">{(job?.lines.find((x) => x.item_id === it.id)?.build ?? 0) > 0 ? 'Build part · ' : ''}On truck: {qty(it.id, truckId)}{it.strategy === 'job' ? ' · bought for this job' : ''}</div>
                 </div>
                 <Stepper value={l.qty} onChange={(v) => setLines(lines.map((x, i) => (i === idx ? { ...x, qty: v } : x)))} />
               </div>
