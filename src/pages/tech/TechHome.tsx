@@ -11,7 +11,7 @@ import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import { ICONS, TRAINING_LIVE } from '../../lib/apps';
 import { jobTypeLabel, systemPullParts, useBuildBook } from '../../lib/build';
 import type { JobType } from '../../lib/types';
-import { matchJobLabel, takeJobByLabel } from '../../lib/jobScan';
+import { matchJobLabel, whyNotOnTruck } from '../../lib/jobScan';
 
 export type TruckJob = {
   job_id: string; job_ref: string; order_id: string; order_number: number; customer_name: string | null; address: string | null;
@@ -74,26 +74,14 @@ export default function TechHome() {
   const onLoadScan = async (code: string) => {
     const m = await matchJobLabel(code, jobs, book.systems);
     if (m.kind === 'job') { openJobLoad(m.job); setJobScanNote(alsoNote(m.job, m.also)); return true; }
-    if (m.kind === 'not-on-truck') {
-      const t = await takeJob(m.label);
-      if (t.job) openJobLoad(t.job);
-      setJobScanNote(t.note);
-      return true;
-    }
+    if (m.kind === 'not-on-truck') { setJobScanNote(await whyNotOnTruck(m.label)); return true; }
     return openSystem(code);
   };
   // Scan from My jobs: load what's still missing, or go straight to closing the job once everything's on the truck.
   async function onJobCard(code: string) {
     setJobScan(false); setJobScanNote(null);
     const m = await matchJobLabel(code, jobs, book.systems);
-    if (m.kind === 'not-on-truck') {
-      const t = await takeJob(m.label);
-      if (!t.job) { setJobScanNote(t.note); return; }
-      if (jobNeedsLoad(t.job)) openJobLoad(t.job); else nav(jobLink(t.job));
-      setJobScanNote(t.note);
-      return;
-    }
-    if (m.kind !== 'job') { setJobScanNote(`${code} isn't a job label.`); return; }
+    if (m.kind !== 'job') { setJobScanNote(m.kind === 'not-on-truck' ? await whyNotOnTruck(m.label) : `${code} isn't a job label.`); return; }
     if (jobNeedsLoad(m.job)) { openJobLoad(m.job); setJobScanNote(alsoNote(m.job, m.also)); }
     else nav(jobLink(m.job));
   }
@@ -110,21 +98,6 @@ export default function TechHome() {
     [tracked, qty, truckId],
   );
 
-  const reloadJobs = async (): Promise<TruckJob[]> => {
-    if (!truckId) return [];
-    const tj = await supabase.rpc('truck_jobs', { p_truck: truckId });
-    const list = ((tj.data ?? []) as TruckJob[]).map((j) => ({ ...j, lines: (j.lines ?? []).map((l) => ({ ...l, planned: Number(l.planned), loaded: Number(l.loaded) })) }));
-    setJobs(list);
-    return list;
-  };
-  // A job label for a job that isn't on this truck: take it (any tech can), then hand back the job.
-  const takeJob = async (label: string): Promise<{ job: TruckJob | null; note: string | null }> => {
-    const r = await takeJobByLabel(label, truckId);
-    if (!r.ok) return { job: null, note: r.note };
-    const job = (await reloadJobs()).find((j) => j.job_id === r.jobId) ?? null;
-    return { job, note: job ? r.note : `${r.note ?? ''} It didn't show up on this truck yet: reopen this screen.`.trim() };
-  };
-
   const loadExtras = useCallback(async () => {
     if (!truckId) return;
     const [inc, rec, aud] = await Promise.all([
@@ -135,8 +108,8 @@ export default function TechHome() {
     setIncoming((inc.data as Ticket[]) ?? []);
     setRecent((rec.data as Ticket[]) ?? []);
     setAudit(((aud.data as Audit[]) ?? [])[0] ?? null);
-    return reloadJobs();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    const tj = await supabase.rpc('truck_jobs', { p_truck: truckId });
+    setJobs(((tj.data ?? []) as TruckJob[]).map((j) => ({ ...j, lines: (j.lines ?? []).map((l) => ({ ...l, planned: Number(l.planned), loaded: Number(l.loaded) })) })));
   }, [truckId]);
 
   useEffect(() => { loadExtras(); }, [loadExtras]);

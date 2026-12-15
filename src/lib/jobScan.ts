@@ -46,18 +46,3 @@ export async function whyNotOnTruck(label: string): Promise<string> {
   if (!j.order.tech_id) return `${label} is ${ref}, but no tech is assigned to the order. Assign one on the order, then scan again.`;
   return `${label} is ${ref}, assigned to a different tech's truck.`;
 }
-
-export type TakeResult = { ok: true; jobId: string; note: string | null } | { ok: false; note: string };
-
-/**
- * Any tech can take a job by scanning its label: the order moves to this truck's tech.
- * The server refuses closed/installed/cancelled jobs and jobs whose parts are already on another truck.
- */
-export async function takeJobByLabel(label: string, truckId?: string | null): Promise<TakeResult> {
-  const n = parseJobCode(label);
-  if (n == null) return { ok: false, note: `${label} isn't a job label.` };
-  const { data, error } = await supabase.rpc('take_job', { p_number: n, p_truck: truckId ?? null });
-  if (error) return { ok: false, note: error.message };
-  const r = data as { taken: boolean; job_id: string; job_ref: string; from: string | null; to: string };
-  return { ok: true, jobId: r.job_id, note: r.taken ? `Moved ${r.job_ref} from ${r.from ?? 'unassigned'} to ${r.to}.` : null };
-}

@@ -8,7 +8,7 @@ import TechPicker, { ItemThumb } from '../../components/TechPicker';
 import type { Item } from '../../lib/types';
 import type { TruckJob } from './TechHome';
 import { useBuildBook } from '../../lib/build';
-import { matchJobLabel, takeJobByLabel } from '../../lib/jobScan';
+import { matchJobLabel, whyNotOnTruck } from '../../lib/jobScan';
 
 interface Line { item_id: string; qty: number; serial: string }
 
@@ -30,26 +30,10 @@ export default function CloseJob() {
   const [scanNote, setScanNote] = useState<string | null>(null);
   const [verified, setVerified] = useState<Set<number>>(new Set());
 
-  async function fetchJobs(): Promise<TruckJob[]> {
-    if (!truckId) return [];
-    const { data } = await supabase.rpc('truck_jobs', { p_truck: truckId });
-    const list = ((data ?? []) as TruckJob[]).map((j) => ({ ...j, lines: (j.lines ?? []).map((l) => ({ ...l, planned: Number(l.planned), loaded: Number(l.loaded) })) }));
-    setJobs(list);
-    return list;
-  }
-
   // Scanning the 4×6 job label opens that job with every part attached to it.
   async function onJobLabel(code: string) {
     const m = await matchJobLabel(code, jobs, book.systems);
-    if (m.kind === 'not-on-truck') {
-      const r = await takeJobByLabel(m.label, truckId);
-      if (!r.ok) { setScanNote(r.note); return true; }
-      const list = await fetchJobs();
-      const j = list.find((x) => x.job_id === r.jobId);
-      if (j) pickJob(j);
-      setScanNote(r.note);
-      return true;
-    }
+    if (m.kind === 'not-on-truck') { setScanNote(await whyNotOnTruck(m.label)); return true; }
     if (m.kind !== 'job') return false;
     pickJob(m.job);
     setScanNote(m.also ? `Opened ${m.job.job_ref}, the next install. ${m.also} more ${m.also === 1 ? 'job uses' : 'jobs use'} this system: tap a different job above if it's not this one.` : null);
@@ -59,7 +43,9 @@ export default function CloseJob() {
   // Assigned jobs on this truck; opening one fills in every part attached to it.
   useEffect(() => {
     if (!truckId) return;
-    fetchJobs().then((list) => {
+    supabase.rpc('truck_jobs', { p_truck: truckId }).then(({ data }) => {
+      const list = ((data ?? []) as TruckJob[]).map((j) => ({ ...j, lines: (j.lines ?? []).map((l) => ({ ...l, planned: Number(l.planned), loaded: Number(l.loaded) })) }));
+      setJobs(list);
       const pre = wantJob ? list.find((j) => j.job_id === wantJob) : undefined;
       if (pre) pickJob(pre);
     });
