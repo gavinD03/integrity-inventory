@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useData } from '../../lib/data';
 import { must, supabase } from '../../lib/supabase';
@@ -20,6 +20,13 @@ export default function CloseJob() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+
+  // Open jobs: loaded onto a truck by Scan job, not closed yet. Pick one to close it with its parts.
+  const [openJobs, setOpenJobs] = useState<{ job_number: number; job_ref: string; customer_name: string | null; address: string | null; truck: string; loaded_at: string }[]>([]);
+  useEffect(() => {
+    supabase.rpc('open_jobs', { p_truck: truckId }).then(({ data }) => setOpenJobs((data ?? []) as typeof openJobs));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [truckId]);
 
   // A 4×6 job label goes to Scan job (check off parts, submit).
   const nav = useNavigate();
@@ -92,6 +99,20 @@ export default function CloseJob() {
         <div className="sub">{locName(truckId)} · parts come off your truck</div>
       </div>
       <div className="tech-body" style={{ gap: 12 }}>
+        {openJobs.length > 0 && (
+          <div className="field">
+            <div className="lbl">Open jobs on this truck · pick one to close it</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {openJobs.map((j) => (
+                <button key={j.job_number} className="btn block" style={{ justifyContent: 'space-between', textAlign: 'left' }} onClick={() => nav(`/scan-job?job=${jobCode(j.job_number)}`)}>
+                  <span><b>{j.job_ref}</b>{j.customer_name ? ` · ${j.customer_name}` : ''}</span>
+                  <span className="small muted">Loaded {new Date(j.loaded_at).toLocaleDateString()}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="small muted">{openJobs.length ? 'Or log' : 'Log'} parts used that weren't loaded for a job:</div>
           <div className="field">
             <label htmlFor="job">Job # or customer</label>
             <input id="job" value={jobRef} onChange={(e) => setJobRef(e.target.value)} placeholder="e.g. 1042 – Smith" />
