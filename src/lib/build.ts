@@ -221,7 +221,8 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
     <div class="addr">${esc(l.address)}</div>
     <div class="meta"><span><b>Install</b> ${esc(l.installDate)}</span><span><b>Tech</b> ${esc(l.tech || '—')}</span></div>
     <div class="meta2"><b>${esc(l.jobType)}</b>${l.codes ? ` · <span class="mono">${esc(l.codes)}</span>` : ''}</div>
-    <div class="jobbar">${(() => { try { return bars(l.systemCode ?? l.barcode, 3.3, dpi); } catch { return ''; } })()}<div class="jbcode">${l.systemCode ? `SYSTEM ${esc(l.systemCode)} · scan for its build sheet` : `${esc(l.barcode)} · custom job · scan for its parts`}</div></div>
+    <div class="jobbar">${(() => { try { return bars(l.barcode, 3.3, dpi); } catch { return ''; } })()}<div class="jbcode">${esc(l.barcode)} · scan to pull this job's parts</div></div>
+    ${l.systemCode ? `<div class="sysbar">${(() => { try { return bars(l.systemCode, 1.6, dpi); } catch { return ''; } })()}<div class="jbcode">SYSTEM ${esc(l.systemCode)} · build sheet</div></div>` : ''}
     ${l.flags.filter((f) => f !== 'SEE NOTE').length ? `<div class="flags">${l.flags.filter((f) => f !== 'SEE NOTE').map((f) => `<span class="flag">${esc(f)}</span>`).join('')}</div>` : ''}
     ${l.notes?.length ? `<div class="notes"><b>Notes:</b> ${l.notes.map(esc).join(' · ')}</div>` : ''}
     <table class="parts">
@@ -256,7 +257,7 @@ function bigJobLabels(labels: JobLabel[], dpi: number): string {
     .parts td.sku { font: 700 8pt 'Courier New', monospace; word-break: break-all; }
     .none { font-style: italic; text-align: center; }
     ${PART_ROW_CSS}
-    .jobbar { text-align: center; } .jobbar .bars { height: 0.6in; } .jbcode { font: 700 8.5pt 'Courier New', monospace; margin-top: 1px; }
+    .jobbar { text-align: center; } .jobbar .bars { height: 0.6in; } .sysbar { text-align: center; } .sysbar .bars { height: 0.3in; } .jbcode { font: 700 8.5pt 'Courier New', monospace; margin-top: 1px; }
     ${watermarkCss(27, 0.6)}
   </style></head><body>${WATERMARK_HTML}${body}</body></html>`;
 }
